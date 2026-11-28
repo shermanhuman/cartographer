@@ -181,7 +181,7 @@ func (q *Q) Find(ctx context.Context, terms string, limit, offset int) (*output.
 	}
 	d.H("find %q → %d result(s), best first", terms, len(hits))
 	for _, h := range hits {
-		d.L("%s", q.entityLine(h))
+		d.L("%s%s", q.entityLine(h), q.hitSummary(ctx, h.ID))
 	}
 	if more {
 		d.F("more results: offset=%d", offset+limit)
@@ -198,6 +198,7 @@ func (q *Q) Show(ctx context.Context, ref string) (*output.Doc, error) {
 	d := &output.Doc{}
 	q.header(ctx, d)
 	d.H("%s", q.entityLine(*e))
+	q.summaryLines(ctx, d, *e)
 	switch e.Kind {
 	case "function":
 		var kind, clauses, fp, module string
@@ -281,6 +282,8 @@ func (q *Q) Show(ctx context.Context, ref string) (*output.Doc, error) {
 		return q.Table(ctx, e.ID)
 	case "context":
 		return q.Context(ctx, e.ID)
+	case "area":
+		return q.Area(ctx, e)
 	case "annotation":
 		var status, steps string
 		q.S.DB.QueryRowContext(ctx, `SELECT status, steps FROM annotations WHERE snapshot_id = ? AND 'ann:' || id = ?`, q.Snapshot, e.ID).Scan(&status, &steps)
@@ -891,6 +894,7 @@ func (q *Q) Context(ctx context.Context, ref string) (*output.Doc, error) {
 	d := &output.Doc{}
 	q.header(ctx, d)
 	d.H("CTX %s", e.ID)
+	q.summaryLines(ctx, d, *e)
 	q.contextBody(ctx, d, e.ID)
 	return d, nil
 }

@@ -34,6 +34,8 @@ type Q struct {
 	// Notes are advice lines that status appends (e.g. how to keep the map
 	// fresh); other queries ignore them.
 	Notes []string
+
+	explained *explainIndex // generated summaries, read once (index)
 }
 
 // New opens a query context on the newest snapshot (or the given id).

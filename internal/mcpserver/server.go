@@ -92,12 +92,12 @@ func New(o Options) *mcp.Server {
 			ctx = cachesession.WithoutCache(ctx)
 			return run(ctx, in.Budget, func(q *query.Q) (*output.Doc, error) { return q.Status(ctx) })
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "map_find", Description: "Find where something is defined: search functions, modules, tables, files, docs by words. On a miss returns the map's vocabulary to retry with."},
+	mcp.AddTool(s, &mcp.Tool{Name: "map_find", Description: "Find where something is defined: search functions, modules, tables, files, docs (and the words of their written summaries) by words; a hit carries its one-line summary when it has one. On a miss returns the map's vocabulary to retry with."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in FindIn) (*mcp.CallToolResult, any, error) {
 			nonNegative(&in.Limit, &in.Offset)
 			return run(ctx, in.Budget, func(q *query.Q) (*output.Doc, error) { return q.Find(ctx, in.Terms, in.Limit, in.Offset) })
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "map_entity", Description: "Explain one function, HTTP route, module, table, context or annotation: location, top callers/callees (a route: its handler and HTTP callers with provenance), tables, docs, review status."},
+	mcp.AddTool(s, &mcp.Tool{Name: "map_entity", Description: "Explain one function, HTTP route, module, table, context, area or annotation: its one-line summary (a function: its module's; ⚠ when its code changed since it was written), location, top callers/callees (a route: its handler and HTTP callers with provenance), tables, docs, review status."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in Ref) (*mcp.CallToolResult, any, error) {
 			return run(ctx, in.Budget, func(q *query.Q) (*output.Doc, error) { return q.Show(ctx, in.Ref) })
 		})
@@ -128,7 +128,7 @@ func New(o Options) *mcp.Server {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in Ref) (*mcp.CallToolResult, any, error) {
 			return run(ctx, in.Budget, func(q *query.Q) (*output.Doc, error) { return q.Table(ctx, in.Ref) })
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "map_context", Description: "A subsystem (module namespace cluster): its modules, the tables its code mentions, and docs."},
+	mcp.AddTool(s, &mcp.Tool{Name: "map_context", Description: "A subsystem (module namespace cluster, or an area id area:<repo>:<slug> grouping contexts): its summary and area, its modules, the tables its code mentions, and docs."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in Ref) (*mcp.CallToolResult, any, error) {
 			return run(ctx, in.Budget, func(q *query.Q) (*output.Doc, error) { return q.Context(ctx, in.Ref) })
 		})

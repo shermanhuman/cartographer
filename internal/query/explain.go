@@ -50,36 +50,97 @@ func (q *Q) Explanations(ctx context.Context) ([]Explanation, error) {
 	return out, rows.Err()
 }
 
-// ExplanationOf returns the generated summary or area explaining id, or nil.
-func (q *Q) ExplanationOf(ctx context.Context, id string) (*Explanation, error) {
+// explainIndex maps each subject to its summary or area, and each context
+// to its area, read once per query context.
+type explainIndex struct {
+	about  map[string]*Explanation
+	areaOf map[string]*Explanation
+}
+
+func (q *Q) index(ctx context.Context) (*explainIndex, error) {
+	if q.explained != nil {
+		return q.explained, nil
+	}
 	all, err := q.Explanations(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range all {
-		if e.About == id && (e.Kind == "summary" || e.Kind == "area") {
-			return &e, nil
+	ix := &explainIndex{about: map[string]*Explanation{}, areaOf: map[string]*Explanation{}}
+	for i := range all {
+		e := &all[i]
+		if e.Kind == "summary" || e.Kind == "area" {
+			ix.about[e.About] = e
+		}
+		if e.Kind == "area" {
+			for _, m := range e.Members {
+				ix.areaOf[m] = e
+			}
 		}
 	}
-	return nil, nil
+	q.explained = ix
+	return ix, nil
+}
+
+// ExplanationOf returns the generated summary or area explaining id, or nil.
+func (q *Q) ExplanationOf(ctx context.Context, id string) (*Explanation, error) {
+	ix, err := q.index(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ix.about[id], nil
 }
 
 // AreaOf returns the area whose members include context id, or nil.
 func (q *Q) AreaOf(ctx context.Context, contextID string) (*Explanation, error) {
-	all, err := q.Explanations(ctx)
+	ix, err := q.index(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range all {
-		if e.Kind == "area" {
-			for _, m := range e.Members {
-				if m == contextID {
-					return &e, nil
-				}
-			}
+	return ix.areaOf[contextID], nil
+}
+
+// summaryLines adds the one-line summary of entity e (by about) to d: a
+// function's is its module's; a context also names its area.
+func (q *Q) summaryLines(ctx context.Context, d *output.Doc, e Entity) {
+	ix, err := q.index(ctx)
+	if err != nil || len(ix.about) == 0 {
+		return
+	}
+	if x := ix.about[e.ID]; x != nil {
+		d.L("%s", SummaryLine("summary", x))
+	}
+	switch e.Kind {
+	case "function":
+		var mod string
+		q.S.DB.QueryRowContext(ctx, `SELECT module FROM functions WHERE snapshot_id = ? AND id = ?`, q.Snapshot, e.ID).Scan(&mod)
+		if x := ix.about[mod]; x != nil && ix.about[e.ID] == nil {
+			d.L("%s", SummaryLine("module summary", x))
+		}
+	case "context":
+		if x := ix.areaOf[e.ID]; x != nil {
+			d.L("%s", SummaryLine("area "+x.About, x))
 		}
 	}
-	return nil, nil
+}
+
+// hitSummary is a find hit's summary, appended to its line, or "".
+func (q *Q) hitSummary(ctx context.Context, id string) string {
+	ix, err := q.index(ctx)
+	if err != nil {
+		return ""
+	}
+	x := ix.about[id]
+	if x == nil {
+		return ""
+	}
+	text := oneLine(x.Summary)
+	if r := []rune(text); len(r) > 100 {
+		text = string(r[:99]) + "…"
+	}
+	if x.Stale() {
+		return "  — ⚠ " + text
+	}
+	return "  — " + text
 }
 
 // SummaryLine is the one-line form of an explanation for the agent tools:
