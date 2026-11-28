@@ -121,7 +121,8 @@ func (e *ErrWrongStore) Error() string {
 	if target == "" {
 		target = "<member checkout>"
 	}
-	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `cartographer project add %s --db %s --move` to move it", e.Project, e.Store, e.DB, e.Store, target, e.DB)
+
+	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `cartographer project add %s --db %s --move` to move it", e.Project, e.Store, e.DB, e.Store, shellQuote(target), shellQuote(e.DB))
 }
 
 func (r *Runner) cycle(ctx context.Context, name string, force bool) (Result, error) {
@@ -645,4 +646,15 @@ func (r *Runner) Head(ctx context.Context, from string) (Result, error) {
 		return Result{}, err
 	}
 	return Result{Imported: true, Snapshot: snap}, nil
+}
+
+// shellQuote quotes s for a POSIX shell when it holds anything but plain
+// path characters, so advice with a path can be pasted as is.
+func shellQuote(s string) string {
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:@<>", r)) {
+			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+		}
+	}
+	return s
 }
