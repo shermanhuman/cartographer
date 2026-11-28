@@ -495,3 +495,33 @@ func TestPrefixPinsResolveToTheInstalledVersion(t *testing.T) {
 		t.Errorf("manifest sales/elixir = %q, want 1.19.6", m.Tools["sales/elixir"])
 	}
 }
+
+// #6: a docs entry that matches no file at the mapped commit is skipped
+// with a facts note, so status lists it; the docs that exist still map.
+func TestMissingDocsNoted(t *testing.T) {
+	x := newH(t)
+	admin, _, _ := x.world()
+	x.push("admin", map[string]string{".cartographer/repo.toml": settings("shop", "", `members = [{repo = "acme/admin", branch = "main"}, {repo = "acme/sales"}, {repo = "acme/infra"}]`, `extract = ["elixir"]`, `docs = ["README.md", "docs/ci.md"]`)})
+	x.register(admin)
+	res, err := x.runner().Cycle(context.Background(), "shop", true)
+	if err != nil || !res.Imported {
+		t.Fatalf("%+v %v", res, err)
+	}
+	m, err := x.s.Manifest(context.Background(), res.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range m.Facts {
+		if f == "facts/notes/admin.docs.json" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no docs notes in the snapshot; facts %v", m.Facts)
+	}
+	var kind, file string
+	if err := x.s.DB.QueryRow(`SELECT kind, file FROM notes WHERE snapshot_id = ? AND repo = 'admin'`, res.Snapshot).Scan(&kind, &file); err != nil || kind != "doc_not_found" || file != "docs/ci.md" {
+		t.Errorf("notes row = %q %q %v, want doc_not_found docs/ci.md", kind, file, err)
+	}
+}
