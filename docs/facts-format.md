@@ -350,7 +350,9 @@ and `generated`:
   tour's `about`, or every member of an area) is listed by `explain todo`
   with reason `gone`; `explain remove <id> --to <worktree>` deletes its
   file. A `--from` worktree's `generated/` folder replaces the snapshot's
-  for that repo, so a file deleted there no longer counts.
+  for that repo, so a file deleted there no longer counts. `explain add`
+  takes the same `--from` worktrees as the todo, so it sees the same
+  unmerged explanations (an overview citing another repo's new areas).
 - **Status at import:** `generated`, or `generated · stale` when a stamped
   fingerprint differs from the snapshot's or a cited id is gone. A generated
   item never reads `reviewed`, isn't a search hit or catalog node of its

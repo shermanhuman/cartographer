@@ -77,10 +77,8 @@ func Identify(ctx context.Context, q *query.Q, dir, repo string) (Worktree, erro
 	if slug == "" {
 		return Worktree{}, fmt.Errorf("%s has no GitHub remote; name its repo with --repo", dir)
 	}
-	for _, r := range repos {
-		if fresh.NormalizeURL(r.URL) == "github.com/"+strings.ToLower(slug) {
-			return Worktree{abs, r.Name}, nil
-		}
+	if name := byURL(repos, slug); name != "" {
+		return Worktree{abs, name}, nil
 	}
 	for _, r := range repos {
 		if strings.EqualFold(r.Name, project.RepoName(slug)) {
@@ -95,6 +93,35 @@ func Identify(ctx context.Context, q *query.Q, dir, repo string) (Worktree, erro
 type Skip struct {
 	File   string `json:"file"`
 	Reason string `json:"reason"`
+}
+
+// IdentifyByURL is Identify matching only a repo whose URL is dir's
+// GitHub remote (no name fallback), for choosing among several maps.
+func IdentifyByURL(ctx context.Context, q *query.Q, dir string) (Worktree, bool) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return Worktree{}, false
+	}
+	abs = gitTop(ctx, abs)
+	repos, err := q.S.Repos(ctx, q.Snapshot)
+	if err != nil {
+		return Worktree{}, false
+	}
+	if slug := project.Identify(ctx, abs); slug != "" {
+		if name := byURL(repos, slug); name != "" {
+			return Worktree{abs, name}, true
+		}
+	}
+	return Worktree{}, false
+}
+
+func byURL(repos []store.RepoInfo, slug string) string {
+	for _, r := range repos {
+		if fresh.NormalizeURL(r.URL) == "github.com/"+strings.ToLower(slug) {
+			return r.Name
+		}
+	}
+	return ""
 }
 
 // ReadWorktree reads the generated explanations in a worktree; a file that

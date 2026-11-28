@@ -65,8 +65,9 @@ batch N:
    jq --slurpfile mine mine.json --arg model "<your model id>" \
      '.batches[N] + {model: $model, annotations: $mine[0]}' todo.json > batch.json
    ```
-3. `cartographer explain add batch.json --to <worktree of batch.repo>`.
-   It prints what it stored and refuses the rest with the reason (an id
+3. `cartographer explain add batch.json --to <worktree of batch.repo> --from <wt1> --from <wt2>`
+   (the same `--from` list as the todo, so it sees the same unmerged
+   areas). It prints what it stored and refuses the rest with the reason (an id
    not in the map, a cite the batch has no fingerprint for, a tour step
    not reached by a call, a context in no area or two). Fix and add
    again; never invent an id the map doesn't have.

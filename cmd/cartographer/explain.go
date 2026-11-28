@@ -101,8 +101,16 @@ func explainCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 		if err != nil {
 			return fmt.Errorf("explain add: --to %w", err)
 		}
+		var others []explain.Worktree
+		for _, d := range c.froms {
+			o, err := explain.Identify(ctx, q, d, "")
+			if err != nil {
+				return fmt.Errorf("explain add: --from %w", err)
+			}
+			others = append(others, o)
+		}
 		ws, _ := s.Workspace(ctx, q.Snapshot)
-		res, err := explain.Add(ctx, q, in, wt, explain.AddOptions{Model: c.model, Anchor: anchorOf(ws)})
+		res, err := explain.Add(ctx, q, in, wt, explain.AddOptions{Model: c.model, Anchor: anchorOf(ws)}, others...)
 		if err != nil {
 			return err
 		}
@@ -129,11 +137,7 @@ func explainCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 		if len(args) == 0 || c.to == "" {
 			return errors.New("usage: cartographer explain remove ID... --to DIR")
 		}
-		q, err := explainQuery(ctx, c, s, "")
-		if err != nil {
-			return err
-		}
-		wt, err := explain.Identify(ctx, q, c.to, c.repo)
+		_, wt, err := worktreeQuery(ctx, c, s, c.to)
 		if err != nil {
 			return fmt.Errorf("explain remove: --to %w", err)
 		}
@@ -216,4 +220,64 @@ func anchorOf(workspace string) string {
 		return ""
 	}
 	return project.RepoName(reg.Anchor)
+}
+
+// worktreeQuery picks the map dir is a worktree of (A2-2): --snapshot when
+// given, else the newest map of each workspace, newest first, whose repos
+// include dir's; the current directory plays no part.
+func worktreeQuery(ctx context.Context, c *common, s *store.Store, dir string) (*query.Q, explain.Worktree, error) {
+	if c.snapshot != "" {
+		q, err := query.New(ctx, s, c.snapshot)
+		if err != nil {
+			return nil, explain.Worktree{}, err
+		}
+		wt, err := explain.Identify(ctx, q, dir, c.repo)
+		return q, wt, err
+	}
+	all, err := s.Snapshots(ctx)
+	if err != nil {
+		return nil, explain.Worktree{}, err
+	}
+	// A remote URL match first; a repo name (or --repo) only when no map
+	// has the URL.
+	var match []string
+	var q0 *query.Q
+	var wt0 explain.Worktree
+	for _, byName := range []bool{false, true} {
+		seen := map[string]bool{}
+		for _, si := range all {
+			if seen[si.Workspace] {
+				continue
+			}
+			seen[si.Workspace] = true
+			q, err := query.New(ctx, s, si.ID)
+			if err != nil {
+				return nil, explain.Worktree{}, err
+			}
+			var wt explain.Worktree
+			ok := false
+			if byName {
+				wt, err = explain.Identify(ctx, q, dir, c.repo)
+				ok = err == nil
+			} else if c.repo == "" {
+				wt, ok = explain.IdentifyByURL(ctx, q, dir)
+			}
+			if ok {
+				match = append(match, si.Workspace)
+				if q0 == nil {
+					q0, wt0 = q, wt
+				}
+			}
+		}
+		if len(match) > 0 {
+			break
+		}
+	}
+	switch len(match) {
+	case 0:
+		return nil, explain.Worktree{}, fmt.Errorf("%s is a checkout of no mapped repo", dir)
+	case 1:
+		return q0, wt0, nil
+	}
+	return nil, explain.Worktree{}, fmt.Errorf("%s is in the maps of %s; pick one with --snapshot", dir, strings.Join(match, ", "))
 }

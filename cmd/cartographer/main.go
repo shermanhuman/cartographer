@@ -68,9 +68,10 @@ Explaining (an agent's cartographer:explain skill runs these):
                               JSON batches of what has no explanation or a stale one, each
                               with its mapped commit and fingerprints; --from worktrees'
                               unmerged explanation files count as written
-  explain add FILE --to DIR [--repo NAME] [--model M]
+  explain add FILE --to DIR [--from DIR]... [--repo NAME] [--model M]
                               check, stamp and write the explanations in FILE into the
-                              repo worktree DIR (.cartographer/annotations/generated/)
+                              repo worktree DIR (.cartographer/annotations/generated/);
+                              --from: the other repos' worktrees, as todo was given
   explain list [project] [--from DIR]...
                               every explanation with its status (generated or stale)
   explain remove ID... --to DIR
