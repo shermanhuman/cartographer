@@ -287,10 +287,16 @@ func annotations(ctx context.Context, q *query.Q) (any, error) {
 		for _, s := range a.Steps {
 			status[s.ID] = obj{"status": s.Status, "reasons": nonNil(s.Reasons)}
 		}
+		// A generated explanation has one status (generated, or generated ·
+		// stale) under its own id: its steps share it (D29).
+		_, generated := a.Raw["generated"]
 		rawSteps, _ := a.Raw["steps"].([]any)
 		steps := []obj{}
 		for i, s := range a.Body.Steps {
 			st := status[s.ID]
+			if generated {
+				st = status[a.ID]
+			}
 			if st == nil {
 				st = obj{"status": "unreviewed", "reasons": []string{}}
 			}
@@ -311,7 +317,7 @@ func annotations(ctx context.Context, q *query.Q) (any, error) {
 			steps = append(steps, step)
 		}
 		reasons := []string{}
-		if len(a.Body.Steps) == 0 {
+		if len(a.Body.Steps) == 0 || generated {
 			if st := status[a.ID]; st != nil {
 				reasons = st["reasons"].([]string)
 			}
