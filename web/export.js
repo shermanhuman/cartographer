@@ -7,7 +7,7 @@ const STYLE=['fill','stroke','stroke-width','stroke-dasharray','stroke-linejoin'
 // The SVG travels on its own, so it carries literal colours: the brand's day
 // tokens (paper), read from the page's own custom properties.
 const paper = fn => (window.cartographerTheme ? window.cartographerTheme.withPaper(fn) : fn());
-const token = (cs, name) => cs.getPropertyValue(name).trim();
+const token = (cs, name) => srgb(cs.getPropertyValue(name).trim());
 const attr = s => String(s).replace(/"/g, '&quot;');
 
 export function footerText(status, now = new Date()) {
@@ -16,11 +16,25 @@ export function footerText(status, now = new Date()) {
   return `cartographer · map ${status.snapshot}${repos ? ' · ' + repos : ''} · generated ${now.toISOString().replace(/\.\d+Z$/, 'Z')}`;
 }
 
+// Computed colours from color-mix() tokens serialise as oklab(), which
+// standalone SVG renderers (librsvg, Inkscape) don't draw. Paint each one on a
+// 1x1 canvas and read back plain sRGB.
+let ink;
+function srgb(value) {
+  if (!/\b(?:oklab|oklch|lab|lch|color|color-mix)\(/.test(value)) return value;
+  ink ??= Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+  ink.clearRect(0, 0, 1, 1);
+  ink.fillStyle = value;
+  ink.fillRect(0, 0, 1, 1);
+  const [r, g, b, a] = ink.getImageData(0, 0, 1, 1).data;
+  return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${+(a / 255).toFixed(3)})`;
+}
+
 function inlineStyles(source, clone) {
   const from = [source, ...source.querySelectorAll('*')], to = [clone, ...clone.querySelectorAll('*')];
   from.forEach((el, i) => {
     const cs = getComputedStyle(el);
-    to[i].setAttribute('style', STYLE.map(p => `${p}:${cs.getPropertyValue(p)}`).filter(d => !d.endsWith(':')).join(';'));
+    to[i].setAttribute('style', STYLE.map(p => `${p}:${srgb(cs.getPropertyValue(p))}`).filter(d => !d.endsWith(':')).join(';'));
   });
 }
 
