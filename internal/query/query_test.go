@@ -294,6 +294,13 @@ func TestResolveGoMethodByType(t *testing.T) {
 			fn("api:internal/server.Server.Handle/2", "Handle", 2),
 			fn("api:internal/server.Client.Handle/2", "Handle", 2),
 			fn("api:internal/server.Handle/1", "Handle", 1),
+		}}, {FactsVersion: 3, Producer: facts.Producer{Name: "t", Version: "1"}, Repo: "api",
+		// A function named like a folder on its path (R1-M1): Card is
+		// still one entity, not every function under Card/.
+		Functions: []facts.Function{
+			{ID: "api:src/components/Card/index.tsx:Card/0", Name: "Card", File: "src/components/Card/index.tsx", Line: 1},
+			{ID: "api:src/components/Card/index.tsx:(top)/0", Name: "(top)", File: "src/components/Card/index.tsx", Line: 1},
+			{ID: "api:src/components/Card/helpers.ts:fmt/0", Name: "fmt", File: "src/components/Card/helpers.ts", Line: 1},
 		}}}
 	if err := s.ImportBundle(context.Background(), b); err != nil {
 		t.Fatal(err)
@@ -308,6 +315,7 @@ func TestResolveGoMethodByType(t *testing.T) {
 		"Server.Handle/2":                 "api:internal/server.Server.Handle/2",
 		"server.Client.Handle":            "api:internal/server.Client.Handle/2",
 		"internal/server.Client.Handle/2": "api:internal/server.Client.Handle/2",
+		"Card":                            "api:src/components/Card/index.tsx:Card/0",
 	} {
 		e, err := q.Resolve(ctx, ref)
 		if err != nil || e.ID != want {
