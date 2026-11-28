@@ -120,6 +120,9 @@ func (q *Q) functionsOf(ctx context.Context, e *Entity) ([]string, string, error
 	switch e.Kind {
 	case "function", "route":
 		return []string{e.ID}, "", nil
+	case "handler":
+		fn, _, _ := strings.Cut(e.ID, "|")
+		return []string{fn}, "", nil
 	case "module":
 		query = `SELECT id FROM functions WHERE snapshot_id = ? AND module = ? ORDER BY id`
 	case "table":
@@ -181,7 +184,7 @@ func (q *Q) Find(ctx context.Context, terms string, limit, offset int) (*output.
 	}
 	d.H("find %q → %d result(s), best first", terms, len(hits))
 	for _, h := range hits {
-		d.L("%s", q.entityLine(h))
+		d.L("%s%s", q.entityLine(h), q.hitSummary(ctx, h.ID))
 	}
 	if more {
 		d.F("more results: offset=%d", offset+limit)
@@ -198,6 +201,7 @@ func (q *Q) Show(ctx context.Context, ref string) (*output.Doc, error) {
 	d := &output.Doc{}
 	q.header(ctx, d)
 	d.H("%s", q.entityLine(*e))
+	q.summaryLines(ctx, d, *e)
 	switch e.Kind {
 	case "function":
 		var kind, clauses, fp, module string
@@ -281,6 +285,11 @@ func (q *Q) Show(ctx context.Context, ref string) (*output.Doc, error) {
 		return q.Table(ctx, e.ID)
 	case "context":
 		return q.Context(ctx, e.ID)
+	case "area":
+		return q.Area(ctx, e)
+	case "handler":
+		fn, ev, _ := strings.Cut(e.ID, "|")
+		d.L("event %q, taken by %s", ev, fn)
 	case "annotation":
 		var status, steps string
 		q.S.DB.QueryRowContext(ctx, `SELECT status, steps FROM annotations WHERE snapshot_id = ? AND 'ann:' || id = ?`, q.Snapshot, e.ID).Scan(&status, &steps)
@@ -340,15 +349,17 @@ func (q *Q) docsAbout(ctx context.Context, d *output.Doc, id string) {
 // Citation is an annotation that cites an entity.
 type Citation struct{ ID, Kind, Title, Status string }
 
-// AnnotationsCiting lists the annotations whose body cites id. The body is
-// the authored JSON, where a citation holds the id as a JSON string; the id
-// is matched exactly as one (LIKE would treat _ and % as wildcards).
+// AnnotationsCiting lists the hand-written annotations whose body cites id.
+// The body is the authored JSON, where a citation holds the id as a JSON
+// string; the id is matched exactly as one (LIKE would treat _ and % as
+// wildcards). Generated explanations are listed apart (Explanations), so
+// they never fill an entity's annotations.
 func (q *Q) AnnotationsCiting(ctx context.Context, id string) ([]Citation, error) {
 	lit, err := json.Marshal(id)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.S.DB.QueryContext(ctx, `SELECT id, kind, title, status FROM annotations WHERE snapshot_id = ? AND (instr(body, ?) > 0 OR instr(body, ?) > 0) ORDER BY id`, q.Snapshot, string(lit), jsonLiteral(id))
+	rows, err := q.S.DB.QueryContext(ctx, `SELECT id, kind, title, status FROM annotations WHERE snapshot_id = ? AND (instr(body, ?) > 0 OR instr(body, ?) > 0) AND json_extract(body, '$.generated') IS NULL ORDER BY id`, q.Snapshot, string(lit), jsonLiteral(id))
 	if err != nil {
 		return nil, err
 	}
@@ -873,6 +884,9 @@ func (q *Q) Context(ctx context.Context, ref string) (*output.Doc, error) {
 	if err != nil {
 		return nil, err
 	}
+	if e.Kind == "area" {
+		return q.Area(ctx, e)
+	}
 	if e.Kind != "context" {
 		var c string
 		q.S.DB.QueryRowContext(ctx, `SELECT context FROM modules WHERE snapshot_id = ? AND id = ?`, q.Snapshot, e.ID).Scan(&c)
@@ -886,11 +900,42 @@ func (q *Q) Context(ctx context.Context, ref string) (*output.Doc, error) {
 	d := &output.Doc{}
 	q.header(ctx, d)
 	d.H("CTX %s", e.ID)
+	q.summaryLines(ctx, d, *e)
+	q.contextBody(ctx, d, e.ID)
+	return d, nil
+}
+
+// Area lists an area's summary and its member contexts, each as Context
+// lists one.
+func (q *Q) Area(ctx context.Context, e *Entity) (*output.Doc, error) {
+	a, err := q.ExplanationOf(ctx, e.ID)
+	if err != nil {
+		return nil, err
+	}
+	d := &output.Doc{}
+	q.header(ctx, d)
+	d.H("AREA %s  %q", e.ID, e.Label)
+	if a == nil {
+		return d, nil
+	}
+	d.L("%s", SummaryLine("summary", a))
+	for _, m := range a.Members {
+		d.L("CTX %s", m)
+		q.contextBody(ctx, d, m)
+	}
+	return d, nil
+}
+
+// contextBody lists a context's modules, the tables its code mentions and
+// docs.
+func (q *Q) contextBody(ctx context.Context, d *output.Doc, id string) {
+	e := &Entity{ID: id}
 	rows, err := q.S.DB.QueryContext(ctx, `
 	  SELECT m.id, m.file, m.repo, (SELECT count(*) FROM functions f WHERE f.snapshot_id = m.snapshot_id AND f.module = m.id)
 	    FROM modules m WHERE m.snapshot_id = ? AND m.context = ? ORDER BY m.id`, q.Snapshot, e.ID)
 	if err != nil {
-		return nil, err
+		d.L("modules unavailable: %v", err)
+		return
 	}
 	var modIDs []string
 	for rows.Next() {
@@ -922,7 +967,6 @@ func (q *Q) Context(ctx context.Context, ref string) (*output.Doc, error) {
 	for _, id := range modIDs {
 		q.docsAbout(ctx, d, id)
 	}
-	return d, nil
 }
 
 // Status summarises the snapshot and its coverage.
@@ -951,7 +995,7 @@ func (q *Q) Status(ctx context.Context) (*output.Doc, error) {
 			d.L("  %s", c.Line())
 		}
 	}
-	rows, err := q.S.DB.QueryContext(ctx, `SELECT status, count(*) FROM annotations WHERE snapshot_id = ? GROUP BY 1 ORDER BY 1`, q.Snapshot)
+	rows, err := q.S.DB.QueryContext(ctx, `SELECT status, count(*) FROM annotations WHERE snapshot_id = ? AND json_extract(body, '$.generated') IS NULL GROUP BY 1 ORDER BY 1`, q.Snapshot)
 	if err == nil {
 		var st []string
 		for rows.Next() {
@@ -965,6 +1009,7 @@ func (q *Q) Status(ctx context.Context) (*output.Doc, error) {
 			d.L("annotations: %s", strings.Join(st, ", "))
 		}
 	}
+	q.explainedLines(ctx, d)
 	q.unreachedHandlers(ctx, d)
 	q.extractorNotes(ctx, d)
 	for _, n := range q.Notes {

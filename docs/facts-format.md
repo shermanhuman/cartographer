@@ -302,3 +302,66 @@ with the mount as provenance (`phx-hook DocumentSignature
 (lib/admin_web/live/finance_live/certificate.ex:193)`). Links are edges of
 kind `event`; `callers` names the events on each.
 
+
+## Generated explanations
+
+Explanations of the code for people (summaries, areas, tours and the
+business view) are annotations an agent writes with `cartographer explain`
+(the `cartographer:explain` skill). Each repository keeps them in
+`.cartographer/annotations/generated/`, one item per file
+`{"annotations": [item]}`, named by the item's id. A project build copies
+them into the snapshot as `annotations/<repo>/generated/`; hand-written
+annotations stay in `annotations/<repo>/*.json`. The snapshot format is
+unchanged: 0.6.0 and earlier ignore the folder.
+
+Every generated item carries `about`, the one entity or area it explains,
+and `generated`:
+
+```json
+{"kind": "summary", "id": "summary:shop:Shop.Orders", "about": "shop:Shop.Orders",
+ "title": "Orders", "summary": "Builds and prices orders.", "body": "…",
+ "cites": ["shop:Shop.Orders.create/2"],
+ "generated": {"by": "cartographer:explain", "model": "claude-opus-5-5", "at": "2026-12-01",
+               "snapshot": "snapshot-…", "fingerprints": {"shop:Shop.Orders": "3faa605358a8102b"}}}
+```
+
+| Kind | `about` | Id | Also |
+|---|---|---|---|
+| `summary` | a module, route, event handler, context or file | `summary:<about>` | |
+| `area` | `area:<repo>:<slug>` | the about | `members`: the repo's contexts; each context in exactly one area |
+| `journey` with `draft: true` (a tour) | its entry point | `tour:<about>` | `steps` in call-graph order |
+| `domain` | `domain:<anchor repo>:<slug>` | the about | `steps` are flows; each flow's `steps` cite the code that carries them out |
+| `overview` | `project:<project>` | `overview:<anchor repo>` | the Start here text |
+
+- **Cites:** ids as elsewhere, plus an event handler as `<function id>|<event>`
+  (an entity of kind `handler`) and an area by its id. `explain add`
+  refuses an item whose cites don't resolve, or that holds an empty one.
+- **Fingerprints:** a function's is its extractor fingerprint; a module's
+  hashes its functions'; a context's its modules'; an area's its member
+  contexts' (members are contexts only); a route's its method, path,
+  handler and the handler's fingerprint; an event handler's its function's
+  and the event; a table's its columns, constraints and indexes; a file's
+  its functions' and routes'. `explain add` stamps every id an item names
+  with the fingerprint of the batch the writer was given; an id the batch
+  doesn't carry is stamped from the batch's snapshot when that is still
+  the map's, and refused (named) otherwise, never stamped from a later map.
+  An area isn't stamped with its own id, only its members.
+- **Gone:** an explanation whose subject left the map (a summary's or
+  tour's `about`, or every member of an area) is listed by `explain todo`
+  with reason `gone`; `explain remove <id> --to <worktree>` deletes its
+  file. A `--from` worktree's `generated/` folder replaces the snapshot's
+  for that repo, so a file deleted there no longer counts. `explain add`
+  takes the same `--from` worktrees as the todo, so it sees the same
+  unmerged explanations (an overview citing another repo's new areas).
+- **Status at import:** `generated`, or `generated · stale` when a stamped
+  fingerprint differs from the snapshot's or a cited id is gone. A generated
+  item never reads `reviewed`, isn't a search hit or catalog node of its
+  own (its summary words are indexed on the entity it is about), and isn't
+  listed among the annotations citing an entity. An area becomes an entity
+  of kind `area`.
+- **Bad files:** a generated file that doesn't parse, holds anything but one
+  item with `id`, `kind` and `generated`, or repeats an id is skipped; the
+  build succeeds and notes it in `facts/notes/<repo>.explain.json` as
+  `explanation_skipped` (a snapshot read with such a file notes it at
+  import too). `explain todo` and `list` report a worktree file that
+  doesn't parse under `skipped`.

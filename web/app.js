@@ -9,6 +9,7 @@ import {searchRows} from './search-model.js';
 import {coverageHTML} from './coverage-model.js';
 import {exportSVG, footerText} from './export.js';
 import {esc, badge, reviewText, text} from './util.js';
+import {startHTML, businessHTML, summaryHTML, areaEntities, domainsOf, plural} from './explain-browser.js';
 const $ = s => document.querySelector(s);
 const errorOf = async r => {try{return (await r.json()).error}catch{return ''}};
 const getJSON = async url => {const r=await fetch(url);if(!r.ok)throw new Error(await errorOf(r)||`Could not load ${url} (${r.status})`);return r.json()};
@@ -24,13 +25,14 @@ const PROJECT = new URLSearchParams(location.hash.slice(1)).get('project') || ''
 let PIN = '';
 const api = (path, params={}) => {const p=new URLSearchParams(params);const snap=SNAPSHOT||PIN;if(snap)p.set('snapshot',snap);if(PROJECT)p.set('project',PROJECT);const q=p.toString();return `api/${path}${q?'?'+q:''}`};
 let overview, catalog, entities, state, status, snapshots, currentGraph, renderToken=0, searchKind='all', listMode=false;
+let start=null, startError='', businessDomains=[];
 let fileBrowser, schemaBrowser, contextBrowser, fileManifest, schemaIndex, journeyBrowser;
 let transform={x:0,y:0,z:1}, dimensions={w:1000,h:600}, lastLayoutKey='', drawn=[];
 const cache = new Map();
-const kinds = {module:'Module',function:'Function',route:'Route',table:'Table',service:'Repository',external:'External source',file:'Tracked file',context:'Context',annotation:'Annotation'};
-const views = ['home','modules','tables','contexts','entity','path'];
+const kinds = {module:'Module',function:'Function',route:'Route',table:'Table',service:'Repository',external:'External source',file:'Tracked file',context:'Context',annotation:'Annotation',area:'Area'};
+const views = ['home','start','business','modules','tables','contexts','entity','path'];
 const shortRepo=r=>r||'database';
-const icon=e=>`<span class="tech-icon">${e?.icon?`<img src="assets/${esc(e.icon)}.svg" alt="">`:e?.kind==='function'?'ƒ':e?.kind==='route'?'⇄':e?.kind==='table'?'▤':e?.kind==='module'?'◇':e?.kind==='context'?'◫':e?.kind==='annotation'?'✎':'↗'}</span>`;
+const icon=e=>`<span class="tech-icon">${e?.icon?`<img src="assets/${esc(e.icon)}.svg" alt="">`:e?.kind==='function'?'ƒ':e?.kind==='route'?'⇄':e?.kind==='table'?'▤':e?.kind==='module'?'◇':e?.kind==='context'?'◫':e?.kind==='annotation'?'✎':e?.kind==='area'?'◈':'↗'}</span>`;
 const link=(url,label)=>url?`<a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(label)} ↗</a>`:esc(label);
 const action=(id,label,sub='')=>`<button class="inspector-link" data-go="${esc(id)}">${esc(label)}${sub?`<small>${esc(sub)}</small>`:''}</button>`;
 const fmtDate=s=>{const d=new Date(s);return isNaN(d)?String(s||''):d.toLocaleString()};
@@ -40,7 +42,10 @@ function byId(id){return entities.get(id)}
 function parent(e){return e?.parent?byId(e.parent):e}
 function journeyOf(view){return Object.hasOwn(journeys,view)?journeys[view]:null}
 async function detail(e){if(!e?.shard)return e||{};if(!cache.has(e.shard))cache.set(e.shard,getJSON(api('entity/'+encodeURIComponent(e.shard))).catch(error=>{cache.delete(e.shard);throw error}));const d=await cache.get(e.shard);return e.kind==='function'?(d.functions?.[e.id]||{}):d}
-function parse(){const p=new URLSearchParams(location.hash.slice(1));const print=p.get('print');return {view:p.get('view')||'home',entity:p.get('entity')||'',focus:p.get('focus')||'',tab:p.get('tab')||'overview',page:Math.max(0,Number(p.get('page'))||0),trail:p.get('trail')||'',filter:p.get('filter')||'',file:p.get('file')||'',table:p.get('table')||'',cluster:p.get('cluster')||'',context:p.get('context')||'',step:p.get('step')||'',investigation:p.get('investigation')||'',checkpoint:Math.max(0,Number(p.get('checkpoint'))||0),depth:Math.max(0,Math.min(4,Number(p.get('depth'))||0)),from:p.get('from')||'',to:p.get('to')||'',snapshot:p.get('snapshot')||'',project:p.get('project')||'',print:['page','snippet'].includes(print)?print:''}}
+// The map lands on Start here when the project has explanations (happy
+// path 1), else on System overview.
+let defaultView='home';
+function parse(){const p=new URLSearchParams(location.hash.slice(1));const print=p.get('print');return {view:p.get('view')||defaultView,entity:p.get('entity')||'',focus:p.get('focus')||'',tab:p.get('tab')||'overview',page:Math.max(0,Number(p.get('page'))||0),trail:p.get('trail')||'',filter:p.get('filter')||'',file:p.get('file')||'',table:p.get('table')||'',cluster:p.get('cluster')||'',context:p.get('context')||'',step:p.get('step')||'',domain:p.get('domain')||'',flow:p.get('flow')||'',investigation:p.get('investigation')||'',checkpoint:Math.max(0,Number(p.get('checkpoint'))||0),depth:Math.max(0,Math.min(4,Number(p.get('depth'))||0)),from:p.get('from')||'',to:p.get('to')||'',snapshot:p.get('snapshot')||'',project:p.get('project')||'',print:['page','snippet'].includes(print)?print:''}}
 function hashOf(s){const p=new URLSearchParams();for(const [k,v]of Object.entries(s))if(v!==''&&v!==0)p.set(k,v);return p.toString()}
 function navigate(next,replace=false){const merged={...state,...next};history[replace?'replaceState':'pushState']({},'',`${location.pathname}${location.search}#${hashOf(merged)}`);lastHash=location.hash;state=merged;render()}
 function investigate(id,index=0){const check=investigationState(id,index);if(!check)return;navigate({context:'',step:'',tab:'overview',page:0,trail:'',...check})}
@@ -66,11 +71,13 @@ async function ensureBrowser(view){
 }
 async function graph(){
   const j=journeyOf(state.view);
-  if(j){state.context=state.view;const step=resolveStep(state.view,state.step);state.step=step.id;return {title:j.title,subtitle:j.question,nodes:[],edges:[],type:'PINNED SNAPSHOT · REVIEW STATUS ATTACHED',note:`${j.scope}. Review status compares the fingerprints recorded at review with the snapshot's code.`,journey:true}}
+  if(j){state.context=state.view;const step=resolveStep(state.view,state.step);state.step=step.id;return {title:j.title,subtitle:j.question,nodes:[],edges:[],type:j.generated?'PINNED SNAPSHOT · TOUR IN CALL ORDER':'PINNED SNAPSHOT · REVIEW STATUS ATTACHED',note:j.generated?`${j.scope}. Steps follow the call graph from the entry point; ⚠ marks a tour whose code changed since it was written.`:`${j.scope}. Review status compares the fingerprints recorded at review with the snapshot's code.`,journey:true}}
   if(Object.hasOwn(overview.views,state.view))return {...overview.views[state.view],type:'REPOSITORIES · RESOLVED CALLS'};
   if(state.view==='modules'){await ensureBrowser('modules');return {title:'Code explorer',subtitle:'Browse repositories and folders. Select a file, inspect its functions, then open a relationship graph.',nodes:[],edges:[],type:'TRACKED FILES · PINNED REVISIONS',note:`${fileManifest.repositories.reduce((n,r)=>n+r.count,0).toLocaleString()} files across ${fileManifest.repositories.length} repositories. Function details cover the files an extractor parsed.`,browser:true}}
   if(state.view==='tables'){await ensureBrowser('tables');return {title:'Data structure',subtitle:'Find a table or column. Inspect columns, keys, indexes, relationships and code mentions in one place.',nodes:[],edges:[],type:'SCHEMA SNAPSHOT',note:`All ${schemaIndex.length} tables are browsable. Foreign keys are schema facts; code mentions are textual candidates. No live database is queried.`,browser:true}}
   if(state.view==='contexts'){await ensureBrowser('contexts');return {title:'Contexts',subtitle:'Module clusters by namespace: their modules, the tables their code mentions, and the docs that describe them.',nodes:[],edges:[],type:'MODULE NAMESPACE CLUSTERS',note:`${overview.contexts.length} contexts across ${new Set(overview.contexts.map(c=>c.repo)).size} repositories. Contexts are derived from module names, not reviewed boundaries.`,browser:true}}
+  if(state.view==='start')return {title:'Start here',subtitle:'The project in brief: what it does, the tours to read first, its business processes and its parts.',nodes:[],edges:[],type:'WRITTEN EXPLANATIONS · PINNED SNAPSHOT',note:'Explanations are written against the snapshot\'s code; ⚠ marks one whose code changed since.',browser:true,explain:'start'};
+  if(state.view==='business')return {title:'Business',subtitle:'The project\'s domains, the flows inside each, and the code that carries out every step.',nodes:[],edges:[],type:'DOMAINS · FLOWS · STEPS',note:'Each step cites the routes, handlers and functions that carry it out; ⚠ marks a domain whose code changed since it was written.',browser:true,explain:'business'};
   if(state.view==='path')return pathGraph();
   const e=byId(state.entity);if(!e)return {title:'Entity not found',subtitle:'This link refers to an entity outside the selected snapshot.',nodes:[],edges:[],note:'Use search to find a current entity or return to System overview.',type:'UNKNOWN ENTITY',error:`entity ${state.entity} not found in snapshot ${status.snapshot}`};
   const d=await detail(e), title=e.label;
@@ -178,22 +185,22 @@ async function inspect(e,token){
   if(!e){$('#inspector-content').innerHTML=['modules','tables','contexts'].includes(state.view)?'<p>Select a file, function, table or context to inspect its source, data and docs here.</p><div class="note">Browsing does not imply complete function extraction or a completed design review.</div>':`<p>Start with a repository, a journey, or search (⌘K). Every node links code, data and docs at pinned revisions.</p><div class="note">This map is an imported snapshot served from this machine. ${esc(freshnessSummary()||'Working-copy freshness has not been checked.')}</div>`;return}
   if(e.kind==='file'){$('#inspector-content').innerHTML=`<p>${esc(e.file)}</p><div class="kv"><span>Category</span><span>${esc(e.category)}</span></div><div class="kv"><span>Source revision</span><span>${esc(overview.manifest.sources[e.repo]?.slice(0,10)||'snapshot')}</span></div><p>${link(e.url,'Open source at snapshot revision')}</p><div class="note">This file has no indexed function details. That is an extraction limit, not a claim that it contains no behaviour.</div>`;return}
   $('#inspector-content').innerHTML='<p>Loading source details…</p>';const d=await detail(e);if(token!==renderToken)return;
-  let html='';const go=`<button class="primary" ${['module','function','table','context'].includes(e.kind)?'data-browse-source':'data-open-graph'}="${esc(e.id)}">${e.kind==='table'?'Open full schema':['module','function'].includes(e.kind)?'Open source file':e.kind==='context'?'Open in Contexts':'Explore graph'} →</button>`;
+  let html=['module','function','context','route','area'].includes(e.kind)?summaryHTML(e.kind==='area'?e:d.explanation,e.kind==='context'?d.area:null,d.events||[]):'';const go=`<button class="primary" ${['module','function','table','context'].includes(e.kind)?'data-browse-source':'data-open-graph'}="${esc(e.id)}">${e.kind==='table'?'Open full schema':['module','function'].includes(e.kind)?'Open source file':e.kind==='context'?'Open in Contexts':'Explore graph'} →</button>`;
   const ctxId=d.context||e.context, nDocs=(d.docs||[]).length+(d.annotations||[]).length;
-  if(state.tab==='overview'&&e.kind==='route')html=routeOverview(e,d)+go;
+  if(state.tab==='overview'&&e.kind==='route')html+=routeOverview(e,d)+go;
   else if(state.tab==='overview'){
-    html=`<p>${esc(e.summary||(e.kind==='function'?'Source-defined function. Explore its callers and callees; dynamic calls may be unresolved.':e.kind==='table'?`Table in ${e.domain}. Inspect columns and links, then follow code mentions.`:e.kind==='context'?'Modules that share a namespace prefix.':e.kind==='annotation'?'A human-written explanation that cites map entities.':'Source module inventory.'))}</p><div class="kv"><span>Repository</span><span>${esc(e.repo||'—')}</span></div><div class="kv"><span>Source revision</span><span>${esc(overview.manifest.sources[e.repo]?.slice(0,10)||'snapshot')}</span></div>${d.file&&d.line?`<div class="kv"><span>Location</span><span>${link(d.url,`${d.file}:${d.line}`)}</span></div>`:''}${ctxId&&byId(ctxId)?`<div class="kv"><span>Context</span><span><button class="text-link inline" data-go="${esc(ctxId)}">${esc(byId(ctxId).label)}</button></span></div>`:''}${e.count?`<div class="kv"><span>${e.kind==='table'?'Columns':e.kind==='module'?'Source functions':'Members'}</span><span>${esc(e.count)}</span></div>`:''}${e.kind==='annotation'?annotationDetail(d)+`<div class="kv"><span>Review</span><span>${esc(reviewText(e.status))}</span></div>`:''}${go}<h3>Attached context</h3><button class="inspector-link" data-tab="docs">${nDocs} docs and annotations <small>Markdown that mentions it · reviewed explanations that cite it</small></button>${e.kind==='function'&&e.parent?action(e.parent,'Back to '+parent(e).label,'Containing module'):''}`;
+    html+=`<p>${esc((e.kind==='area'?'':e.summary)||(e.kind==='function'?'Source-defined function. Explore its callers and callees; dynamic calls may be unresolved.':e.kind==='table'?`Table in ${e.domain}. Inspect columns and links, then follow code mentions.`:e.kind==='context'?'Modules that share a namespace prefix.':e.kind==='area'?'A part of the project: the contexts listed under Code.':e.kind==='annotation'?'A human-written explanation that cites map entities.':'Source module inventory.'))}</p><div class="kv"><span>Repository</span><span>${esc(e.repo||'—')}</span></div><div class="kv"><span>Source revision</span><span>${esc(overview.manifest.sources[e.repo]?.slice(0,10)||'snapshot')}</span></div>${d.file&&d.line?`<div class="kv"><span>Location</span><span>${link(d.url,`${d.file}:${d.line}`)}</span></div>`:''}${ctxId&&byId(ctxId)?`<div class="kv"><span>Context</span><span><button class="text-link inline" data-go="${esc(ctxId)}">${esc(byId(ctxId).label)}</button></span></div>`:''}${e.count?`<div class="kv"><span>${e.kind==='table'?'Columns':e.kind==='module'?'Source functions':'Members'}</span><span>${esc(e.count)}</span></div>`:''}${e.kind==='annotation'?annotationDetail(d)+`<div class="kv"><span>Review</span><span>${esc(reviewText(e.status))}</span></div>`:''}${go}<h3>Attached context</h3><button class="inspector-link" data-tab="docs">${nDocs} docs and annotations <small>Markdown that mentions it · reviewed explanations that cite it</small></button>${e.kind==='function'&&e.parent?action(e.parent,'Back to '+parent(e).label,'Containing module'):''}`;
   }else if(state.tab==='code'){
-    const source=d.url;html=source?`<p>${link(source,'Open source at snapshot revision')}</p>`:'';
+    const source=d.url;html+=source?`<p>${link(source,'Open source at snapshot revision')}</p>`:'';
     if(e.kind==='function')html+=`<p>${esc(d.file)}:${esc(d.line)}<br>${esc(d.kind)} · ${esc(d.language||'')}</p>${sectionList('Resolved callers',d.in||[])}${sectionList('Resolved callees',d.out||[])}<div class="note">${esc(d.external_or_unresolved_sites)} call sites point outside the map or could not be resolved. Absence of a static edge does not prove absence of a runtime call.</div>`;
     else if(e.kind==='route')html+=`<p>${esc(d.method||'any method')} ${esc(d.path)}</p>${sectionList('Callers through HTTP links',d.in||[])}${sectionList('Handler',d.out||[])}<div class="note">HTTP links are found by method and path with repository-level evidence; data flow is not traced.</div>`;
     else if(e.kind==='module')html+=`<h3>Defined functions (${Object.keys(d.functions).length})</h3>${Object.values(d.functions).sort((a,b)=>a.name.localeCompare(b.name)).map(f=>action(f.id,byId(f.id)?.label||f.id,`${f.kind} · line ${f.line}`)).join('')}`;
     else if(e.kind==='table')html+=`<div class="note">These are textual mentions, including comments and query fragments (candidate). They are not proven read/write edges.</div><h3>Code mentions (${(d.references||[]).length})</h3>${expandableItems(d.references||[],r=>`<div class="inspector-link">${r.function&&byId(r.function)?action(r.function,byId(r.function).label):link(r.url,r.file+':'+r.line)}<small>${esc(r.repo)} · ${esc((r.text||'').trim())}</small></div>`,'references',35)||'<p>No code mentions.</p>'}`;
     else html+=(e.members||e.modules||e.tables||[]).filter(id=>byId(id)).map(id=>action(id,byId(id).label,byId(id).full)).join('')||'<p>No members.</p>';
   }else if(state.tab==='data'){
-    if(e.kind==='table')html=`<p>Schema snapshot · ${esc(d.schema)}.${esc(d.name)}</p><h3>Columns (${d.columns.length})</h3><table class="columns-table"><tbody>${d.columns.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.type)}${c.nullable?'':' · required'}</td></tr>`).join('')}</tbody></table><h3>Relationships (${d.relationships.length})</h3>${d.relationships.map(r=>action(r.from===e.id?r.to:r.from,byId(r.from===e.id?r.to:r.from)?.label||r.to,r.kind+' · '+(r.definition||r.name))).join('')||'<p>No foreign keys.</p>'}<h3>Indexes (${d.indexes.length})</h3>${d.indexes.map(i=>`<div class="inspector-link">${esc(i.name)}<small>${esc(i.definition)}</small></div>`).join('')}`;
-    else {const tables=(d.tables||e.tables||[]).map(t=>typeof t==='string'?t:t.id);html=`<div class="note">Textual mentions in source, not proven reads/writes. Comments and dynamic SQL may appear.</div>${tables.length?relatedTableLinks(tables):'<p>No table mentions attached. This does not establish that the code never accesses data.</p>'}`}
-  }else if(state.tab==='docs')html=docsList(d);
+    if(e.kind==='table')html+=`<p>Schema snapshot · ${esc(d.schema)}.${esc(d.name)}</p><h3>Columns (${d.columns.length})</h3><table class="columns-table"><tbody>${d.columns.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.type)}${c.nullable?'':' · required'}</td></tr>`).join('')}</tbody></table><h3>Relationships (${d.relationships.length})</h3>${d.relationships.map(r=>action(r.from===e.id?r.to:r.from,byId(r.from===e.id?r.to:r.from)?.label||r.to,r.kind+' · '+(r.definition||r.name))).join('')||'<p>No foreign keys.</p>'}<h3>Indexes (${d.indexes.length})</h3>${d.indexes.map(i=>`<div class="inspector-link">${esc(i.name)}<small>${esc(i.definition)}</small></div>`).join('')}`;
+    else {const tables=(d.tables||e.tables||[]).map(t=>typeof t==='string'?t:t.id);html+=`<div class="note">Textual mentions in source, not proven reads/writes. Comments and dynamic SQL may appear.</div>${tables.length?relatedTableLinks(tables):'<p>No table mentions attached. This does not establish that the code never accesses data.</p>'}`}
+  }else if(state.tab==='docs')html+=docsList(d);
   const appearances=Object.entries(journeys).flatMap(([journey,j])=>j.steps.filter(s=>s.code.includes(e.id)).map(s=>({journey,j,s})));
   if(e.kind==='service'&&overview.manifest.sources[e.repo])html+=`<h3>Repository inventory</h3><button class="primary" data-browse-repository="${esc(e.repo)}">Browse repository files →</button><p class="subtext">${esc(e.repo)} · every file the extractors reported.</p>`;
   if(appearances.length)html+=`<h3>Used in journeys</h3>${appearances.map(({journey,j,s})=>`<button class="inspector-link" data-journey-target="${esc(journey)}" data-target-step="${esc(s.id)}">${esc(s.title)}<small>${esc(j.title)} · ${esc(reviewText(s.status))}</small></button>`).join('')}`;
@@ -205,7 +212,7 @@ function crumbs(){
   else {if(state.trail&&state.view==='entity')h+=`<span>/</span><button data-view="${esc(state.trail)}">${esc(overview.views[state.trail]?.title||({modules:'Code explorer',tables:'Data structure',contexts:'Contexts'}[state.trail])||state.trail)}</button>`;if(e?.parent)h+=`<span>/</span><button data-go="${esc(e.parent)}">${esc(parent(e).label)}</button>`;if(state.view!=='home')h+=`<span>/</span><span>${esc(e?.label||currentGraph.title)}</span>`}
   $('#breadcrumbs').innerHTML=h;
 }
-function journeyCards(){return Object.entries(journeys).map(([id,j])=>`<button class="journey" data-view="${esc(id)}"><span class="journey-icon">⇢</span><span><strong>${esc(j.title)}</strong><small>${esc(j.question||j.scope)}</small></span><span class="arrow">↗</span></button>`).join('')}
+function journeyCards(){return Object.entries(journeys).filter(([,j])=>!j.generated).map(([id,j])=>`<button class="journey" data-view="${esc(id)}"><span class="journey-icon">⇢</span><span><strong>${esc(j.title)}</strong><small>${esc(j.question||j.scope)}</small></span><span class="arrow">↗</span></button>`).join('')}
 async function render(){
   const token=++renderToken;
   try{
@@ -226,7 +233,7 @@ async function render(){
     const ctx=resolveJourney(state.view,state.context),step=resolveStep(ctx,state.step);
     $('#context-strip').hidden=!ctx||Boolean(g.journey);
     $('#context-strip').innerHTML=ctx&&step?`<div>Exploring from <strong>${esc(journeys[ctx].title)} / ${esc(step.title)}</strong></div><div class="context-actions"><button data-return-journey>↩ Return to journey</button><button data-clear-context>Leave journey</button></div>`:'';
-    $('#file-browser-host').hidden=state.view!=='modules';$('#schema-browser-host').hidden=state.view!=='tables';$('#context-browser-host').hidden=state.view!=='contexts';
+    $('#file-browser-host').hidden=state.view!=='modules';$('#schema-browser-host').hidden=state.view!=='tables';$('#context-browser-host').hidden=state.view!=='contexts';$('#start-host').hidden=state.view!=='start';$('#business-host').hidden=state.view!=='business';
     $('#list-toggle').hidden=Boolean(g.browser||g.journey);
     $('#toolbar-note').textContent=g.browser||g.journey?'':'Edges: precise = resolved by the extractor · heuristic = matched by name, interface dispatch or configured service · candidate = textual or path-only';
     if(g.journey||g.browser){$('#canvas').hidden=true;$('#list-view').hidden=true;$('.map-controls').hidden=true;$('#minimap').hidden=true;$('.legend').hidden=true;drawn=[]}
@@ -235,8 +242,10 @@ async function render(){
       if(!journeyBrowser)journeyBrowser=createJourneyBrowser({host:$('#journey-host'),byId,detail});
       await journeyBrowser.render({journey:state.view,step:state.step,focus:state.focus});
     }else if(g.browser){
-      $('#entity-count').textContent=state.view==='modules'?'All tracked files · no pagination':state.view==='tables'?`All ${schemaIndex.length} tables · no pagination`:`${overview.contexts.length} contexts`;
-      if(state.view==='modules')await fileBrowser.update({file:state.file,selected:state.focus,filter:state.filter});else if(state.view==='tables')await schemaBrowser.update(state.table);else contextBrowser.update(state.cluster);
+      if(g.explain==='start'){$('#entity-count').textContent=`${plural((start?.tours||[]).length,'tour')} · ${plural((start?.domains||[]).length,'domain')}`;$('#start-host').innerHTML=startHTML(start,{byId,error:startError})}
+      else if(g.explain==='business'){$('#entity-count').textContent=plural(businessDomains.length,'domain');$('#business-host').innerHTML=businessHTML(businessDomains,{domain:state.domain,flow:state.flow,byId})}
+      else{$('#entity-count').textContent=state.view==='modules'?'All tracked files · no pagination':state.view==='tables'?`All ${schemaIndex.length} tables · no pagination`:`${overview.contexts.length} contexts`;
+      if(state.view==='modules')await fileBrowser.update({file:state.file,selected:state.focus,filter:state.filter});else if(state.view==='tables')await schemaBrowser.update(state.table);else contextBrowser.update(state.cluster);}
     }else draw(g);
     $('#download-svg').disabled=!canExportSVG();
     if(token!==renderToken)return;
@@ -261,10 +270,11 @@ function showSnapshots(){const sel=$('#snapshot-picker');sel.innerHTML=snapshots
 // An authored overview annotation supplies the home subtitle and text and
 // the summaries of the repositories it describes (matched by repo).
 function applyOverview(a){if(!a)return;const home=overview.views.home;if(home){if(text(a.summary))home.subtitle=a.summary;if(text(a.body))home.note=`${a.body} ${home.note||''}`.trim()}for(const s of Array.isArray(a.services)?a.services:[]){const e=s&&typeof s==='object'&&text(s.repo)?byId('s:'+s.repo):null;if(!e)continue;if(text(s.summary))e.summary=s.summary;if(text(s.label))e.full=`${s.label} · ${e.repo} repository`}}
-function showJourneyNav(){const host=$('#journey-nav');const items=Object.entries(journeys);host.hidden=!items.length;host.insertAdjacentHTML('beforeend',items.map(([id,j])=>`<button class="nav-item" data-view="${esc(id)}"><span>⇢</span>${esc(j.title)}${j.status!=='reviewed'?'<b>review</b>':''}</button>`).join(''))}
+function showJourneyNav(){const host=$('#journey-nav');const items=Object.entries(journeys).filter(([,j])=>!j.generated);host.hidden=!items.length;host.insertAdjacentHTML('beforeend',items.map(([id,j])=>`<button class="nav-item" data-view="${esc(id)}"><span>⇢</span>${esc(j.title)}${j.status!=='reviewed'?'<b>review</b>':''}</button>`).join(''))}
 
 document.addEventListener('click',event=>{const b=event.target.closest('button,a');if(!b)return;
   if(b.dataset.view){event.preventDefault();journey(b.dataset.view)}
+  else if(b.dataset.business){navigate({view:'business',domain:b.dataset.business,flow:b.dataset.flow||'',focus:'',entity:'',tab:'overview'})}
   else if(b.dataset.journeyTarget){const step=resolveStep(b.dataset.journeyTarget,b.dataset.targetStep);navigate({view:b.dataset.journeyTarget,context:b.dataset.journeyTarget,step:step?.id||'',entity:'',focus:state.focus,tab:'overview',page:0})}
   else if(b.hasAttribute('data-freshness-details'))sources();
   else if(b.dataset.investigation)investigate(b.dataset.investigation,Number(b.dataset.checkpoint)||0);
@@ -308,7 +318,10 @@ try{
   if(PROJECT&&!SNAPSHOT)PIN=status.snapshot;
   let annotations;[overview,catalog,snapshots,annotations]=await Promise.all([getJSON(api('overview')),getJSON(api('catalog')),getJSON(api('snapshots')),getJSON(api('annotations'))]);
   setJourneys(annotations);setDomains(annotations);setInvestigations(annotations);
-  entities=new Map(catalog.map(e=>[e.id,e]));applyOverview(annotations.find(a=>a.kind==='overview'));state=parse();if(state.print)document.body.dataset.print=state.print;
+  // Written explanations: an older server has no /api/start.
+  start=await getJSON(api('start')).catch(error=>{startError=error.message||'unknown error';return null});businessDomains=domainsOf(annotations);
+  if(start&&(start.overview||(start.tours||[]).length||(start.domains||[]).length||(start.repos||[]).some(r=>(r.areas||[]).some(a=>!a.stand_in))))defaultView='start';
+  entities=new Map(catalog.map(e=>[e.id,e]));for(const a of areaEntities(start))entities.set(a.id,a);applyOverview(annotations.find(a=>a.kind==='overview'&&!a.generated));state=parse();if(state.print)document.body.dataset.print=state.print;
   showFreshness();showSnapshots();showJourneyNav();
   $('#workspace-name').textContent=String(overview.manifest.workspace||'workspace').toUpperCase();$('#workspace-title').textContent=overview.manifest.workspace||'Workspace';$('#sidebar-snapshot').textContent=`${status.snapshot} · served on 127.0.0.1 only`;document.title=`System Map · ${overview.manifest.workspace} · cartographer`;
   $('#footer-counts').textContent=`${catalog.filter(e=>e.kind==='module').length} modules · ${catalog.filter(e=>e.kind==='function').length.toLocaleString()} functions · ${(n=>`${n} route${n===1?'':'s'}`)(catalog.filter(e=>e.kind==='route').length)} · ${catalog.filter(e=>e.kind==='table').length} tables · ${status.provenance}`;

@@ -68,6 +68,8 @@ my-app/.cartographer/repo.toml        my-worker/.cartographer/repo.toml
   extract = ["elixir", "javascript"]
   docs = ["README.md", "docs/billing.md"]
 my-app/.cartographer/annotations/     hand-written journeys and notes (optional)
+my-app/.cartographer/annotations/generated/
+                                      explanations written by cartographer explain (optional)
 ```
 
 `repo.toml` keys: `project`, `anchor` (another member's `owner/name`; omitted
@@ -194,6 +196,40 @@ shop-worker = "~/src/shop-worker"   # repository name = local path
 A checkout whose `origin` is a fork or mirror (a URL no workspace lists)
 maps only through its `[checkouts]` entry; otherwise cartographer never
 guesses across projects by directory name.
+
+## Explain it
+
+The map says what calls what; explanations say what the code is for. The
+`cartographer:explain` skill has an agent write them on top of the map:
+a one-line summary of each area (a grouping of contexts the agent
+proposes) and entry point (route or LiveView event handler), tours that
+follow the call graph from an entry point, and a business view of
+domains, flows and steps, each step linked to the code that carries it out,
+and a short overview of the project for its Start here page.
+
+```sh
+cartographer explain todo breakdown --kind area --from ~/scratch/admin-explain > todo.json
+cartographer explain add batch.json --to ~/scratch/admin-explain   # checks, stamps, writes the files
+cartographer explain list breakdown                               # what exists, and what went stale
+cartographer explain remove summary:… --to ~/scratch/admin-explain # retire one whose code is gone
+```
+
+`todo` hands out JSON batches, each with the commit its repo was mapped at
+and the fingerprints of every entity in it. `add` refuses an explanation
+that cites anything the map doesn't have, a tour step no earlier step
+calls, an area set that leaves a context out or holds one twice, and a
+business flow with no steps or a step with no code; it stamps the batch's
+fingerprints and writes one file per explanation into that repository's
+`.cartographer/annotations/generated/`. They reach the map through a pull
+request: after it merges and the map rebuilds, `status` counts them
+(areas, modules with a summary, entry points inside a tour, flows) and
+marks any whose code changed since as stale, `serve` shows them (a Start
+here page, a Business page, and the summary at the top of each inspector,
+with ⚠ on stale text), and `map_entity`,
+`map_context` and `map_find` show the summary. Where a repository has no
+routes or handlers (a Rust app), tours start from named functions nothing
+in it calls, and `status` shows a tour count. The format is in
+[docs/facts-format.md](docs/facts-format.md#generated-explanations).
 
 ## Publish snapshots from CI (optional)
 

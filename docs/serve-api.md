@@ -63,3 +63,35 @@ Lists the projects registered with the store `serve` uses, as `cartographer proj
 - **`last_cycle.state`** is `running`, `failed` (with `error`), `built` or `never`.
 - **`problems`** lists registrations that couldn't be read. Its store is unknown, so a problem may belong to another store's project. The readable projects still come back.
 - **A registry that can't be read at all** is a 500 with the cause, never an empty list.
+
+## `GET /api/start`
+
+What a project's Start here page shows, for the chosen snapshot (`?project=` or `?snapshot=` as above):
+
+```json
+{
+  "snapshot": "snapshot-…",
+  "overview": {"id": "overview:admin", "annotation": "overview:admin", "title": "Breakdown", "summary": "…", "body": "…", "status": "generated"},
+  "repos": [
+    {"name": "admin", "revision": "…", "areas": [
+      {"id": "area:admin:estimates", "title": "Estimates", "summary": "…", "members": ["ctx:admin:Admin.Estimates"], "status": "generated", "stand_in": false}
+    ]},
+    {"name": "sales", "revision": "…", "areas": [
+      {"id": "ctx:sales:internal/dialer", "title": "internal/dialer", "summary": "", "members": ["ctx:sales:internal/dialer"], "modules": 4, "status": "", "stand_in": true}
+    ]}
+  ],
+  "tours": [{"id": "tour:…", "annotation": "tour:…", "title": "An estimate is created", "summary": "…", "about": "…", "repo": "admin", "steps": 5, "status": "generated"}],
+  "domains": [{"id": "domain:admin:estimates", "annotation": "domain:admin:estimates", "title": "Estimates", "summary": "…", "flows": [{"id": "accept", "title": "Customer accepts an estimate", "steps": 3}], "status": "generated · stale"}],
+  "coverage": {"repos": [{"repo": "admin", "areas": 12, "contexts": 292, "contexts_in_area": 292, "modules": 466, "modules_with_summary": 0, "entry_points": 709, "entry_points_in_tour": 41, "tours": 9, "entry_points_with_summary": 709, "stale": 3}], "domains": 4, "flows": 17, "explanations": 750, "stale": 3}
+}
+```
+
+- **`overview`:** the project's generated overview (`about` `project:<name>`), or `null` until one is written.
+- **`areas`:** a repo's generated areas; until it has some, its contexts stand in (`stand_in: true`).
+- **`status`:** `generated`, or `generated · stale` when the code it was written against changed (show ⚠).
+- **`coverage`:** the numbers `cartographer status` prints. Where a repo's entry points are only candidates (no routes or event handlers), `candidates` is true: show its tour count, not a percentage.
+- Generated items also come back from `/api/annotations` (tours as draft journeys, domains with nested steps), each step with the item's own status and reasons, but never as catalog nodes or in an entity's `annotations`.
+
+### Explanations on entities
+
+`GET /api/entity/{id}` adds `explanation` for a module, route or context: the summary written about it (`id`, `kind`, `title`, `summary`, `body`, `status`, `stale`, `reasons`), or `null`. Each of a module's `functions` carries its own, or else its module's with `"of": "module"`. A context also carries `area`, the area that lists it, or `null`. The UI shows them at the top of the inspector, with ⚠ when `stale`.
