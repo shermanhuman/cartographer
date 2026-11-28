@@ -223,7 +223,9 @@ fingerprints and writes one file per explanation into that repository's
 `.cartographer/annotations/generated/`. They reach the map through a pull
 request: after it merges and the map rebuilds, `status` counts them
 (areas, modules with a summary, entry points inside a tour, flows) and
-marks any whose code changed since as stale, and `map_entity`,
+marks any whose code changed since as stale, `serve` shows them (a Start
+here page, a Business page, and the summary at the top of each inspector,
+with ⚠ on stale text), and `map_entity`,
 `map_context` and `map_find` show the summary. Where a repository has no
 routes or handlers (a Rust app), tours start from named functions nothing
 in it calls, and `status` shows a tour count. The format is in

@@ -1,5 +1,5 @@
 import {journeys, resolveStep} from './journey-model.js';
-import {esc, badge, reviewText, reviewBadge} from './util.js';
+import {esc, badge, reviewText, reviewBadge, isGenerated, isStale} from './util.js';
 
 // Generic journey workspace: a rail of steps (in the journey's authored
 // groups) and, for the selected step, its explanation, the authored owner,
@@ -50,7 +50,7 @@ export function createJourneyBrowser({host, byId, detail}) {
     host.dataset.detailKey=key;
     const sources=await Promise.all(s.cites.map(async id=>{const e=byId(id);if(!e)return {id,url:''};try{const d=await detail(e);return {id,url:d?.url||''}}catch{return {id,url:''}}}));if(run!==token)return;
     const index=j.steps.indexOf(s);
-    const warning=s.status==='reviewed'?'':`<div class="journey-review-warning"><strong>${s.status==='needs_review'?'Cited code changed or is missing since review':'This step has not been reviewed'}</strong><p>${esc(s.reasons.length?s.reasons.join(' · '):'No reviewer recorded fingerprints for the cited code, so this explanation is unverified.')}</p><button class="text-link" data-freshness-details>Inspect sources and freshness →</button></div>`;
+    const warning=s.status==='reviewed'||(isGenerated(s.status)&&!isStale(s.status))?'':isStale(s.status)?`<div class="journey-review-warning"><strong>⚠ The code changed since this was written</strong><p>${esc(s.reasons.join(' · '))}</p></div>`:`<div class="journey-review-warning"><strong>${s.status==='needs_review'?'Cited code changed or is missing since review':'This step has not been reviewed'}</strong><p>${esc(s.reasons.length?s.reasons.join(' · '):'No reviewer recorded fingerprints for the cited code, so this explanation is unverified.')}</p><button class="text-link" data-freshness-details>Inspect sources and freshness →</button></div>`;
     const cited=s.cites.map(id=>byId(id)?entityButton(id,byId(id).full):`<div class="journey-note">${esc(id)} is cited but not in this snapshot.</div>`).join('')||'<div class="journey-note">This step cites no code or data. Its explanation cannot be checked against the map.</div>';
     const body=`<p class="step-summary">${esc(s.body)||'<em>No explanation recorded.</em>'}</p>${authored(s)}<h3>Follow the flow</h3><div class="flow-connections">${connections(j,s)}</div><h3>Cited code and data (${s.cites.length})</h3>${cited}`;
     const about=[j.description,j.about].filter(Boolean).map(t=>`<p>${esc(t)}</p>`).join('')||`<p>${esc(j.question||j.scope)}</p>`;

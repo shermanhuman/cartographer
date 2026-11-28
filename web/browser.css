@@ -463,3 +463,128 @@
     margin: var(--space-5) auto;
   }
 }
+
+/* Start here and Business: written explanations (explain-browser.js). */
+.explain-page {
+  height: 100%;
+  overflow: auto;
+  padding: var(--space-5) var(--space-6);
+}
+.start-overview {
+  max-width: 760px;
+  margin-bottom: var(--space-6);
+}
+.start-overview h2 {
+  font-size: var(--type-heading-font-size);
+  font-weight: var(--weight-semibold);
+  margin: 0 0 var(--space-2);
+}
+.start-overview p {
+  color: var(--text-muted);
+  line-height: 1.7;
+}
+.start-overview .start-lede {
+  color: var(--text);
+  font-size: var(--type-subhead-font-size);
+}
+.start-section {
+  margin-bottom: var(--space-6);
+}
+.start-section h3 {
+  font-size: var(--type-label-font-size);
+  margin: 0 0 var(--space-3);
+}
+.start-section h3 small {
+  color: var(--text-muted);
+  font-weight: var(--weight-regular);
+  margin-left: var(--space-2);
+}
+.start-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+.start-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  text-align: left;
+  padding: var(--space-3);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-box);
+  cursor: pointer;
+}
+.start-card:hover {
+  border-color: var(--border-strong);
+}
+.start-card:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.start-card-title {
+  font-weight: var(--weight-semibold);
+}
+.start-card small {
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.start-card-foot {
+  display: flex;
+  gap: var(--space-1);
+  margin-top: auto;
+}
+.start-card-plain .start-card-title {
+  font-family: var(--font-mono);
+  font-size: var(--type-code-font-size);
+  font-weight: var(--weight-regular);
+}
+.stale-mark {
+  color: var(--warning);
+  cursor: help;
+}
+.explanation {
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-field);
+}
+.explanation.stale {
+  border-left-color: var(--warning);
+}
+.explanation-label {
+  font-size: var(--type-eyebrow-font-size);
+  font-weight: var(--weight-semibold);
+  color: var(--text-muted);
+  letter-spacing: var(--type-eyebrow-letter-spacing);
+  text-transform: uppercase;
+}
+.explanation p {
+  margin: var(--space-1) 0;
+  line-height: 1.6;
+}
+.explanation small {
+  color: var(--warning);
+}
+.business-step {
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border);
+}
+.business-step-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.business-step-head h3 {
+  margin: 0;
+  font-size: var(--type-label-font-size);
+}
+.business-step p {
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+.file-heading + .business-step {
+  border-top: 0;
+}
