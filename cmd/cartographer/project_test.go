@@ -91,6 +91,27 @@ func TestProjectCommands(t *testing.T) {
 		t.Fatalf("--move didn't move it: %+v %v", reg, err)
 	}
 	cli(t, db, "project", "add", co, "--yes", "--move")
+	// A refresh into another store refuses and advises a command; running
+	// that command as written (plus --yes) moves the project there.
+	err := run(context.Background(), []string{"refresh", "solo", "--db", other}, &buf)
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	i := strings.Index(msg, "`cartographer project add ")
+	j := strings.LastIndex(msg, "`")
+	if i < 0 || j <= i {
+		t.Fatalf("refresh into another store gave no command to run: %v", err)
+	}
+	advised := strings.Fields(msg[i+len("`cartographer ") : j])
+	var advisedOut bytes.Buffer
+	if err := run(context.Background(), append(advised, "--yes"), &advisedOut); err != nil {
+		t.Fatalf("the advised command %q failed: %v\n%s", advised, err, advisedOut.String())
+	}
+	if reg, err := project.Load(project.StateDir(), "solo"); err != nil || reg.Store != store.Resolve(other) {
+		t.Fatalf("the advised command didn't move the project: %+v %v", reg, err)
+	}
+	cli(t, db, "project", "add", co, "--yes", "--move")
 	if out := cli(t, db, "project", "list"); !strings.Contains(out, "solo (anchor acme/solo)") || !strings.Contains(out, "never built") {
 		t.Errorf("list:\n%s", out)
 	}
