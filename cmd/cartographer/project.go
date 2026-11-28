@@ -16,7 +16,6 @@ import (
 	"github.com/shermanhuman/cartographer/internal/fresh"
 	"github.com/shermanhuman/cartographer/internal/project"
 	"github.com/shermanhuman/cartographer/internal/rebuild"
-	"github.com/shermanhuman/cartographer/internal/session"
 	"github.com/shermanhuman/cartographer/internal/store"
 	"github.com/shermanhuman/cartographer/internal/userconfig"
 	"github.com/shermanhuman/cartographer/internal/workspace"
@@ -86,37 +85,6 @@ func spawnProject(c *common, log io.Writer) func(name string) {
 			fmt.Fprintf(log, "cartographer: could not start the refresh of project %s: %v\n", name, err)
 		}
 	}
-}
-
-// backgroundProject is the Session.ProjectRebuild of a long-lived process
-// (mcp, serve): a cycle in a goroutine, importing into the open store.
-func backgroundProject(ctx context.Context, c *common, sess *session.Session, s *store.Store) (start func(name string), wait func()) {
-	var wg sync.WaitGroup
-	start = func(name string) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			res, err := refreshOne(ctx, io.Discard, c, s, name, true)
-			switch {
-			case errors.Is(err, rebuild.ErrRunning), errors.Is(err, rebuild.ErrLost), errors.Is(err, context.Canceled):
-			case err != nil:
-				if sess.Log != nil {
-					fmt.Fprintf(sess.Log, "cartographer: refresh of project %s failed (log: %s): %v\n", name, project.LogPath(project.StateDir(), name), err)
-				}
-			case res.Imported:
-				sess.Forget()
-			}
-		}()
-	}
-	wait = func() {
-		done := make(chan struct{})
-		go func() { wg.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(shutdownWait):
-		}
-	}
-	return start, wait
 }
 
 // refreshOne runs one cycle of project name. background is an automatic

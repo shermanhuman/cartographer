@@ -547,20 +547,11 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		sess := newSession(&c, s, os.Stderr)
 		sess.Background = true // long-lived: never hold a tool call for a pull
 		// A client that closes stdin ends Serve, and SIGINT/SIGTERM cancel
-		// ctx: either way a running rebuild is cancelled and cleans up (lock,
-		// scratch, plugin processes) before exiting.
+		// ctx.
 		ctx, cancel := withSignals(ctx)
-		if sess.Rebuild != nil {
-			start, wait := backgroundRebuild(ctx, &c, sess, s)
-			sess.Rebuild = start
-			defer wait()
-		}
-		if sess.ProjectRebuild != nil {
-			start, wait := backgroundProject(ctx, &c, sess, s)
-			sess.ProjectRebuild = start
-			defer wait()
-		}
-		defer cancel() // runs before wait
+		// Rebuilds are detached children (newSession): closing the server
+		// leaves a running one to finish and import (#8).
+		defer cancel()
 		return mcpserver.Serve(ctx, mcpserver.Options{Version: version, Prepare: func(ctx context.Context) (*query.Q, error) {
 			q, _, err := sess.Query(ctx)
 			return q, err
@@ -718,9 +709,9 @@ func registeredNames() string {
 	return strings.Join(names, ", ")
 }
 
-// newSession builds a session for cwd. A one-shot command rebuilds through
-// a detached child (spawnRebuild); long-lived ones replace that with
-// backgroundRebuild.
+// newSession builds a session for cwd. Every command, one-shot or
+// long-lived (mcp, serve), rebuilds through a detached child (spawnRebuild,
+// spawnProject), so a rebuild outlives the process that started it.
 func newSession(c *common, s *store.Store, log io.Writer) *session.Session {
 	cwd, _ := os.Getwd()
 	db, _ := filepath.Abs(c.db)

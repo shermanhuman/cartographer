@@ -304,31 +304,28 @@ func TestSpawnFailureIsRecorded(t *testing.T) {
 	}
 }
 
-// The long-lived path: a query starts the build in-process, the query
-// returns at once, and a later one answers from the new snapshot.
-func TestBackgroundRebuildImportsANewSnapshot(t *testing.T) {
+// The long-lived path (mcp, serve) rebuilds through the same detached
+// child as a one-shot command (#8): the query returns at once, and a later
+// one answers from the new snapshot.
+func TestServerRebuildImportsANewSnapshot(t *testing.T) {
 	_, repo, ws := localWorkspace(t)
 	register(t, ws)
 	db := filepath.Join(t.TempDir(), "carto.db")
 	cli(t, db, "build", "--local", "--import", "--workspace", ws)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "ahead")
 	head := gitIn(t, repo, "rev-parse", "HEAD")
+	spawns := realChild(t)
 	s, err := store.Open(db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	c := &common{db: db}
 	t.Chdir(repo)
 	var log syncBuf
-	ctx, cancel := context.WithCancel(context.Background())
-	sess := newSession(c, s, &log)
+	sess := newSession(&common{db: db}, s, &log)
 	sess.Background = true
-	start, wait := backgroundRebuild(ctx, c, sess, s)
-	sess.Rebuild = start
-	defer func() { cancel(); wait() }()
 	begun := time.Now()
-	_, rep, err := sess.Query(ctx)
+	_, rep, err := sess.Query(context.Background())
 	if err != nil || rep.Repos[0].Behind != 1 {
 		t.Fatalf("first query: %v, %+v", err, rep.Repos)
 	}
@@ -336,27 +333,21 @@ func TestBackgroundRebuildImportsANewSnapshot(t *testing.T) {
 		t.Errorf("the query waited %v for the rebuild", d)
 	}
 	d := rebuild.Dir{Path: filepath.Dir(db)}
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if _, running := d.Running("mini"); !running && d.Status("mini") == "" {
-			// Snapshot ids have second granularity: a rebuild within the
-			// first build's second replaces it under the same id.
-			if _, rep, err := sess.Query(session.WithoutCache(ctx)); err == nil && rep.Repos[0].Revision == head {
-				if rep.Repos[0].Behind != 0 {
-					t.Errorf("after the rebuild: %+v", rep.Repos[0])
-				}
-				if log.String() != "" {
-					t.Errorf("warnings: %s", log.String())
-				}
-				return
-			}
-		}
+	settle(t, d, "mini", begun)
+	if n := spawns(); n != 1 {
+		t.Errorf("%d rebuild children, want 1", n)
 	}
-	b, _ := os.ReadFile(d.LogPath("mini"))
-	t.Fatalf("no new snapshot; status %q; log %s; build log %s", d.Status("mini"), log.String(), b)
+	if _, rep, err := sess.Query(session.WithoutCache(context.Background())); err != nil || rep.Repos[0].Revision != head || rep.Repos[0].Behind != 0 {
+		t.Errorf("after the rebuild: %v %+v", err, rep.Repos)
+	}
+	if log.String() != "" {
+		t.Errorf("warnings: %s", log.String())
+	}
 }
 
-// A failing rebuild is reported once in the session log and in status.
-func TestBackgroundRebuildFailureIsVisible(t *testing.T) {
+// A failing server-started rebuild is recorded, shows in status and backs
+// off.
+func TestServerRebuildFailureIsVisible(t *testing.T) {
 	_, repo, ws := localWorkspace(t)
 	db := filepath.Join(t.TempDir(), "carto.db")
 	cli(t, db, "build", "--local", "--import", "--workspace", ws)
@@ -364,81 +355,75 @@ func TestBackgroundRebuildFailureIsVisible(t *testing.T) {
 	toml, _ := os.ReadFile(filepath.Join(ws, "cartographer.toml"))
 	os.WriteFile(filepath.Join(ws, "cartographer.toml"), bytes.Replace(toml, []byte(`["cat", "`), []byte(`["false", "`), 1), 0o644)
 	register(t, ws)
+	realChild(t)
 	s, _ := store.Open(db)
 	defer s.Close()
-	c := &common{db: db}
 	t.Chdir(repo)
-	var log syncBuf
-	ctx, cancel := context.WithCancel(context.Background())
-	sess := newSession(c, s, &log)
+	sess := newSession(&common{db: db}, s, nil)
 	sess.Background = true
-	start, wait := backgroundRebuild(ctx, c, sess, s)
-	sess.Rebuild = start
-	defer func() { cancel(); wait() }()
-	if _, _, err := sess.Query(ctx); err != nil {
+	begun := time.Now()
+	if _, _, err := sess.Query(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	d := rebuild.Dir{Path: filepath.Dir(db)}
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if st := d.Status("mini"); strings.HasPrefix(st, "last rebuild failed") {
-			_, rep, _ := sess.Query(session.WithoutCache(ctx))
-			if !strings.Contains(rep.Summary(), "last rebuild failed") || !strings.Contains(st, "plugin replay") || !strings.Contains(log.String(), "local rebuild of mini failed") {
-				t.Errorf("status %q; summary %q; log %q", st, rep.Summary(), log.String())
-			}
-			if _, _, err := sess.Query(session.WithoutCache(ctx)); err != nil || d.Due("mini") {
-				t.Error("a failed rebuild must back off")
-			}
-			return
-		}
+	settle(t, d, "mini", begun)
+	st := d.Status("mini")
+	_, rep, _ := sess.Query(session.WithoutCache(context.Background()))
+	if !strings.HasPrefix(st, "last rebuild failed") || !strings.Contains(st, "plugin replay") || !strings.Contains(rep.Summary(), "last rebuild failed") {
+		t.Errorf("status %q; summary %q", st, rep.Summary())
 	}
-	t.Fatalf("no failure recorded; log %s", log.String())
+	if d.Due("mini") {
+		t.Error("a failed rebuild must back off")
+	}
 }
 
-// Shutting down mcp/serve cancels a running background rebuild: its lock
-// and scratch go, and the cancellation is not recorded as a failure.
-func TestShutdownCancelsABackgroundRebuild(t *testing.T) {
+// #8: a rebuild a server started keeps running after the server exits, and
+// finishes and imports on its own.
+func TestServerExitLeavesRebuildRunning(t *testing.T) {
 	_, repo, ws := localWorkspace(t)
 	db := filepath.Join(t.TempDir(), "carto.db")
 	cli(t, db, "build", "--local", "--import", "--workspace", ws)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "ahead")
+	head := gitIn(t, repo, "rev-parse", "HEAD")
 	toml, _ := os.ReadFile(filepath.Join(ws, "cartographer.toml"))
-	os.WriteFile(filepath.Join(ws, "cartographer.toml"), bytes.Replace(toml, []byte(`["cat", "`), []byte(`["sh", "-c", "sleep 30", "`), 1), 0o644)
+	os.WriteFile(filepath.Join(ws, "cartographer.toml"), bytes.Replace(toml, []byte(`["cat", "`), []byte(`["sh", "-c", "sleep 2; cat \"$0\"", "`), 1), 0o644)
 	register(t, ws)
-	s, _ := store.Open(db)
-	defer s.Close()
-	c := &common{db: db}
+	realChild(t)
+	s, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Chdir(repo)
 	ctx, cancel := context.WithCancel(context.Background())
-	sess := newSession(c, s, nil)
+	sess := newSession(&common{db: db}, s, nil)
 	sess.Background = true
-	start, wait := backgroundRebuild(ctx, c, sess, s)
-	sess.Rebuild = start
+	begun := time.Now()
 	if _, _, err := sess.Query(ctx); err != nil {
 		t.Fatal(err)
 	}
 	d := rebuild.Dir{Path: filepath.Dir(db)}
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if len(scratch(d)) > 0 {
+		if _, running := d.Running("mini"); running {
 			break
 		}
 	}
 	if _, running := d.Running("mini"); !running {
 		t.Fatal("the rebuild did not start")
 	}
-	stopped := time.Now()
-	cancel()
-	wait()
-	if el := time.Since(stopped); el > 8*time.Second {
-		t.Errorf("shutdown took %v", el)
+	cancel() // the server exits
+	s.Close()
+	settle(t, d, "mini", begun)
+	if st := d.Status("mini"); st != "" {
+		t.Fatalf("the rebuild failed after the server exited: %s", st)
 	}
-	if _, running := d.Running("mini"); running {
-		t.Error("lock left behind")
+	s2, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if m := scratch(d); len(m) != 0 {
-		t.Errorf("scratch left behind: %v", m)
-	}
-	if !d.Due("mini") || d.Status("mini") != "" {
-		t.Errorf("a cancelled rebuild was recorded: due %v, status %q", d.Due("mini"), d.Status("mini"))
+	defer s2.Close()
+	sess2 := newSession(&common{db: db}, s2, nil)
+	if _, rep, err := sess2.Query(session.WithoutCache(context.Background())); err != nil || rep.Repos[0].Revision != head {
+		t.Errorf("no snapshot of the new commit after the server exited: %v %+v", err, rep.Repos)
 	}
 }
 
