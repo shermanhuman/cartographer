@@ -312,12 +312,12 @@ func Build(ctx context.Context, c *Config, o BuildOptions) (*bundle.Manifest, er
 			for _, n := range nd.Notes {
 				logf("%s: %s", co.repo.Name, n.Message)
 			}
-			rel := fmt.Sprintf("facts/%s.docs.json", co.repo.Name)
+			rel := fmt.Sprintf("facts/notes/%s.docs.json", co.repo.Name) // no plugin writes under facts/notes/
 			b, err := json.MarshalIndent(nd, "", "  ")
 			if err != nil {
 				return nil, err
 			}
-			if err := writeAtomic(filepath.Join(out, rel), b); err != nil {
+			if err := writeAtomic(filepath.Join(out, rel), append(b, '\n')); err != nil {
 				return nil, err
 			}
 			m.Facts = append(m.Facts, rel)

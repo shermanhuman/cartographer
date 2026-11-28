@@ -373,7 +373,7 @@ func Build(ctx context.Context, o BuildOptions) (*bundle.Manifest, error) {
 				for _, n := range nd.Notes {
 					logf("%s: %s", name, n.Message)
 				}
-				rel := fmt.Sprintf("facts/%s.docs.json", name)
+				rel := fmt.Sprintf("facts/notes/%s.docs.json", name)
 				if err := writeDoc(filepath.Join(out, rel), nd); err != nil {
 					return nil, err
 				}

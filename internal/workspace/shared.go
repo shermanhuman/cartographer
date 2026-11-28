@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/shermanhuman/cartographer/internal/facts"
 	"io"
 	"io/fs"
 	"os"
@@ -16,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/shermanhuman/cartographer/internal/facts"
 )
 
 // Helpers shared with the project builder (package project), which maps

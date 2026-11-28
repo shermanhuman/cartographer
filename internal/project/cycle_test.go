@@ -513,11 +513,15 @@ func TestMissingDocsNoted(t *testing.T) {
 	}
 	found := false
 	for _, f := range m.Facts {
-		if f == "facts/admin.docs.json" {
+		if f == "facts/notes/admin.docs.json" {
 			found = true
 		}
 	}
 	if !found {
 		t.Errorf("no docs notes in the snapshot; facts %v", m.Facts)
+	}
+	var kind, file string
+	if err := x.s.DB.QueryRow(`SELECT kind, file FROM notes WHERE snapshot_id = ? AND repo = 'admin'`, res.Snapshot).Scan(&kind, &file); err != nil || kind != "doc_not_found" || file != "docs/ci.md" {
+		t.Errorf("notes row = %q %q %v, want doc_not_found docs/ci.md", kind, file, err)
 	}
 }

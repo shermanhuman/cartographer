@@ -837,3 +837,37 @@ func TestUnmatchedDocs(t *testing.T) {
 		t.Error("no patterns must mean no notes")
 	}
 }
+
+// R1-M1 (#39): a plugin named docs keeps its facts beside the docs notes.
+func TestDocsNotesBesideAPluginNamedDocs(t *testing.T) {
+	ws, _, _ := setup(t)
+	toml := mustRead(t, filepath.Join(ws, FileName))
+	toml = strings.Replace(toml, `plugins = ["fake"]`, `plugins = ["docs"]`, 1)
+	toml = strings.Replace(toml, `[plugins.fake]`, `[plugins.docs]`, 1)
+	write(t, filepath.Join(ws, FileName), toml)
+	c, err := Load(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Repos[0].Docs = []string{"docs/ci.md"}
+	out := filepath.Join(t.TempDir(), "snap")
+	if _, err := Build(context.Background(), c, BuildOptions{Out: out, CacheDir: t.TempDir(), Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := bundle.Read(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modules, notes := 0, 0
+	for _, d := range b.Facts {
+		modules += len(d.Modules)
+		for _, n := range d.Notes {
+			if n.Kind == "doc_not_found" {
+				notes++
+			}
+		}
+	}
+	if modules == 0 || notes != 1 {
+		t.Errorf("modules %d (want the plugin's), doc_not_found notes %d (want 1)", modules, notes)
+	}
+}
