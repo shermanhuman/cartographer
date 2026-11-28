@@ -11,7 +11,7 @@ const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const own = readdirSync(web).filter(f => /\.(css|js|html)$/.test(f));
 // #abc, #aabbcc, #aabbccdd as a colour; an id or hash route (#view=home) has other letters.
 const HEX = /(?<![\w&/$-])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![\w-])/g;
-const FUNC = /\b(?:rgba?|hsla?)\(/g;
+const FUNC = /\b(?:rgba?|hsla?)\(\s*[\d.]/g; // a literal, not a template like rgb(${r}, …)
 
 test('no raw colours outside the vendored brand files', () => {
   const found = [];
