@@ -67,7 +67,7 @@ UI:
   serve [--port 7878] [--open]  browse the map at http://127.0.0.1:7878 (loopback only)
 
 Projects (each repo's .cartographer/repo.toml, read from its fetched default branch):
-  project add <member checkout | owner/name> [--yes]
+  project add <member checkout | owner/name> [--yes] [--move]
                               register a project: fetch it, list its members and their checkouts
   project remove <name>       unregister it and delete its maps
   project list                registered projects, members, checkouts and last cycle
@@ -153,7 +153,7 @@ type common struct {
 	around, context, table, annotation, outFile string
 	lang, repo, root, revision, cargoTargetDir  string
 	rustBuildScripts                            bool
-	yes, head                                   bool
+	yes, head, move                             bool
 	from, projectName, anchor                   string
 }
 
@@ -223,6 +223,7 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.rustBuildScripts, "rust-build-scripts", true, "extract: run Rust build scripts and proc macros")
 	fs.StringVar(&c.cargoTargetDir, "cargo-target-dir", "", "extract: cargo's target directory for Rust (default: a throwaway one)")
 	fs.BoolVar(&c.yes, "yes", false, "project add: register without asking")
+	fs.BoolVar(&c.move, "move", false, "project add: move a registered project to another --db store")
 	fs.BoolVar(&c.head, "head", false, "refresh: build the working copies as they are (with --from and its own --db)")
 	fs.StringVar(&c.from, "from", "", "refresh --head: a member checkout of the project to build")
 	fs.StringVar(&c.projectName, "project", "", "project init: the project the repo belongs to")
@@ -299,6 +300,15 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w (see `cartographer %s --help`)", cmd, err, cmd)
+	}
+	// --db naming an older schema's default store in the data directory
+	// (carto.db from schema 5 on) means this schema's default store: opening
+	// the old file would rebuild it, and project registrations already
+	// resolve to the new one (#33, R2-n18).
+	if c.db != ":memory:" {
+		if abs, err := filepath.Abs(c.db); err == nil {
+			c.db = store.Resolve(abs)
+		}
 	}
 	if err := checkFormat(cmd, c.format); err != nil {
 		return err
@@ -496,12 +506,18 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 				return err
 			}
 			fmt.Fprintf(w, "added local workspace %s (%s) to %s; queries rebuild it when its checkouts move past the map\n", dir, name, userconfig.Path())
+			if cfg, err := userconfig.Load(); err == nil {
+				configWarnings(cfg, errOut)
+			}
 			return nil
 		}
 		if err := userconfig.AddWorkspace(pos[1]); err != nil {
 			return err
 		}
 		fmt.Fprintf(w, "added %s to %s\n", pos[1], userconfig.Path())
+		if cfg, err := userconfig.Load(); err == nil {
+			configWarnings(cfg, errOut)
+		}
 		return nil
 	case "pull":
 		if len(pos) > 0 {
@@ -513,6 +529,7 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		if err != nil {
 			return err
 		}
+		configWarnings(cfg, errOut)
 		if len(cfg.Workspaces) == 0 {
 			return errors.New("no workspaces configured: cartographer pull <owner/name>")
 		}
@@ -547,20 +564,11 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		sess := newSession(&c, s, os.Stderr)
 		sess.Background = true // long-lived: never hold a tool call for a pull
 		// A client that closes stdin ends Serve, and SIGINT/SIGTERM cancel
-		// ctx: either way a running rebuild is cancelled and cleans up (lock,
-		// scratch, plugin processes) before exiting.
+		// ctx.
 		ctx, cancel := withSignals(ctx)
-		if sess.Rebuild != nil {
-			start, wait := backgroundRebuild(ctx, &c, sess, s)
-			sess.Rebuild = start
-			defer wait()
-		}
-		if sess.ProjectRebuild != nil {
-			start, wait := backgroundProject(ctx, &c, sess, s)
-			sess.ProjectRebuild = start
-			defer wait()
-		}
-		defer cancel() // runs before wait
+		// Rebuilds are detached children (newSession): closing the server
+		// leaves a running one to finish and import (#8).
+		defer cancel()
 		return mcpserver.Serve(ctx, mcpserver.Options{Version: version, Prepare: func(ctx context.Context) (*query.Q, error) {
 			q, _, err := sess.Query(ctx)
 			return q, err
@@ -718,9 +726,9 @@ func registeredNames() string {
 	return strings.Join(names, ", ")
 }
 
-// newSession builds a session for cwd. A one-shot command rebuilds through
-// a detached child (spawnRebuild); long-lived ones replace that with
-// backgroundRebuild.
+// newSession builds a session for cwd. Every command, one-shot or
+// long-lived (mcp, serve), rebuilds through a detached child (spawnRebuild,
+// spawnProject), so a rebuild outlives the process that started it.
 func newSession(c *common, s *store.Store, log io.Writer) *session.Session {
 	cwd, _ := os.Getwd()
 	db, _ := filepath.Abs(c.db)

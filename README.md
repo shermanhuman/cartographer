@@ -73,8 +73,10 @@ my-app/.cartographer/annotations/     hand-written journeys and notes (optional)
 `repo.toml` keys: `project`, `anchor` (another member's `owner/name`; omitted
 in the anchor), `members` (anchor only), `extract` (`go`, `rust`, `elixir`,
 `javascript`, `kubernetes`), `docs` (an audited list of Markdown to carry;
-`false` for none), and where needed `source_roots`, `images` (container
-images built from this repo, so Kubernetes Services resolve to it),
+`false` for none; an entry that matches no Markdown file is skipped: the build
+log names each one and `status` counts them as `doc_not_found`), and where
+needed `source_roots`, `images` (container images built from this repo, so
+Kubernetes Services resolve to it),
 `[schema]` (how to build the database schema; `postgres = "managed"` runs a
 throwaway PostgreSQL), `[rust] build_scripts` and `contexts_depth`.
 
@@ -97,7 +99,9 @@ rebuilds run the schema step, rust-analyzer's build scripts and the
 commands members declare. A member with no checkout gets its `git clone`
 command; nothing is cloned for you. The project's maps are built into the
 store `project add` ran against (its `--db`) and no other; `refresh --head`
-refuses that store and the default one.
+refuses that store and the default one. Running `project add` again with a
+different `--db` is refused unless you pass `--move`, so a scratch build can't
+quietly take over a project's rebuilds.
 
 From then on the map keeps itself current. When you use cartographer (a query
 or `status`, an MCP tool call, the web map loading its status; not `project`,
@@ -237,9 +241,11 @@ starts, including extractor plugins, mise and detached rebuilds, runs with no
 askpass program and no git terminal prompt: `GIT_TERMINAL_PROMPT=0`, an empty
 `GIT_ASKPASS` and `SSH_ASKPASS_REQUIRE=never`. ssh itself may still ask on
 the terminal a cartographer process is attached to (a passphrase or host
-key, for a fetch your git config sends over ssh); that includes an MCP
-server's background rebuilds, which share the agent's terminal. Credentials
-come from the machine's own git credential helpers (`gh auth setup-git`, a keychain helper)
+key, for a fetch your git config sends over ssh). On macOS and Linux,
+automatic rebuilds, whether a command, an MCP server or `serve` started
+them, run as detached processes in their own session, with no terminal: they
+never prompt in the agent's terminal, and they finish even after the process
+that started them exits. Credentials come from the machine's own git credential helpers (`gh auth setup-git`, a keychain helper)
 or a token. A fetch they can't answer fails, and shows as a failed cycle in
 `status` and `project list`; it never opens a dialog. Two things are outside
 this promise: a credential helper that opens a browser on its own, and a
