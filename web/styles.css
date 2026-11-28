@@ -122,12 +122,14 @@ button[hidden],
   margin: calc(var(--space-1) / 2) 0;
 }
 .nav-item:hover {
-  background: var(--surface);
+  background: var(--surface-raised);
   color: var(--text);
 }
 .nav-item.active {
-  background: var(--surface);
+  background: var(--surface-raised);
   color: var(--text);
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
 }
 .nav-item > span {
   width: 18px;
@@ -851,8 +853,8 @@ h1 {
   gap: var(--space-3);
 }
 .journey:hover {
-  background: var(--surface);
-  border-color: var(--border);
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
 }
 .journey-icon {
   font-size: var(--type-subhead-font-size);
@@ -973,8 +975,10 @@ dialog::backdrop {
   color: var(--text-muted);
 }
 .search-filters button.selected {
-  background: var(--bg);
-  color: var(--text-muted);
+  background: var(--surface-raised);
+  color: var(--text);
+  outline: 1px solid var(--border-strong);
+  font-weight: var(--weight-semibold);
 }
 #search-results {
   padding: 0 var(--space-3) var(--space-3);

@@ -281,7 +281,7 @@ document.addEventListener('click',event=>{const b=event.target.closest('button,a
   else if(b.dataset.tab)navigate({tab:b.dataset.tab});
   else if(b.dataset.page!==undefined)navigate({page:Number(b.dataset.page),focus:''});
   else if(b.dataset.searchResult){$('#search-dialog').close();explore(b.dataset.searchResult)}
-  else if(b.dataset.searchKind){searchKind=b.dataset.searchKind;document.querySelectorAll('[data-search-kind]').forEach(el=>el.classList.toggle('selected',el===b));search()}
+  else if(b.dataset.searchKind){searchKind=b.dataset.searchKind;document.querySelectorAll('[data-search-kind]').forEach(el=>{el.classList.toggle('selected',el===b);el.setAttribute('aria-pressed',String(el===b))});search()}
 });
 $('#stage').addEventListener('dblclick',event=>{const node=event.target.closest('[data-select]');if(node)explore(node.dataset.select)});
 $('#search-open').onclick=openSearch;$('#global-search').oninput=search;$('#provenance').onclick=sources;$('#source-button').onclick=sources;$('#close-sources').onclick=()=>$('#sources-dialog').close();
