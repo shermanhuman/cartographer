@@ -3,6 +3,8 @@
 // The choice, in order: ?theme=light|dark (a frame passes Sugarhouse's
 // choice this way), the parent page's theme when framed on the same origin,
 // what the user picked here (localStorage), then prefers-color-scheme.
+// When ?theme= or the parent frame decides, the switch is hidden (the page
+// follows its host) and a same-origin parent's changes are followed live.
 // Paper (print, the PDF export and the SVG download) always uses day.
 // A classic script loaded in <head>, so the page paints in the right theme.
 (function () {
@@ -21,6 +23,7 @@
     } catch { return null; }
   };
   const system = () => (window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  const hosted = () => valid(query()) || !!parentTheme();
   const chosen = () => [query(), parentTheme(), read()].find(valid) || system();
   const printing = () => /(^|[#&])print=/.test(location.hash);
 
@@ -35,6 +38,7 @@
       b.setAttribute('aria-label', `Switch to ${next} theme`);
       b.title = `Switch to ${next} theme`;
       b.dataset.current = theme;
+      b.hidden = hosted();
     });
   }
   // Run fn with the day theme in force, then put the chosen theme back. Style
@@ -51,9 +55,18 @@
   window.addEventListener('afterprint', () => apply(current));
   if (window.matchMedia) {
     matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
-      if (!valid(read()) && !valid(query()) && !parentTheme()) { current = system(); apply(current); }
+      if (!valid(read()) && !hosted()) { current = system(); apply(current); }
     });
   }
+  // Follow a same-origin parent (Sugarhouse's frame) when it switches theme.
+  try {
+    if (window.parent !== window && !valid(query())) {
+      new window.parent.MutationObserver(() => {
+        const t = parentTheme();
+        if (t && t !== current) { current = t; apply(current); }
+      }).observe(window.parent.document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+    }
+  } catch { /* cross-origin parent: nothing to follow */ }
   document.addEventListener('DOMContentLoaded', () => {
     apply(printing() ? 'light' : current);
     document.querySelectorAll('[data-theme-toggle]').forEach(b => {
