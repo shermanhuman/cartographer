@@ -2,6 +2,7 @@
 //
 //	manifest.json
 //	facts/*.json              facts documents listed in the manifest
+//	facts/notes/*.json        notes-only documents (e.g. unmatched docs)
 //	docs/<repo>/<path>.md     tracked Markdown, copied at build time
 //	annotations/*.json        human-reviewed journeys and notes
 //	annotations/<repo>/*.json a project's, kept per repo

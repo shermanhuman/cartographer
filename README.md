@@ -73,8 +73,10 @@ my-app/.cartographer/annotations/     hand-written journeys and notes (optional)
 `repo.toml` keys: `project`, `anchor` (another member's `owner/name`; omitted
 in the anchor), `members` (anchor only), `extract` (`go`, `rust`, `elixir`,
 `javascript`, `kubernetes`), `docs` (an audited list of Markdown to carry;
-`false` for none), and where needed `source_roots`, `images` (container
-images built from this repo, so Kubernetes Services resolve to it),
+`false` for none; an entry that matches no Markdown file is skipped: the build
+log names each one and `status` counts them as `doc_not_found`), and where
+needed `source_roots`, `images` (container images built from this repo, so
+Kubernetes Services resolve to it),
 `[schema]` (how to build the database schema; `postgres = "managed"` runs a
 throwaway PostgreSQL), `[rust] build_scripts` and `contexts_depth`.
 
