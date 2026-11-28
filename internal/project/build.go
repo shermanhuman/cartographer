@@ -368,6 +368,18 @@ func Build(ctx context.Context, o BuildOptions) (*bundle.Manifest, error) {
 				}
 			}
 		}
+		if !t.Settings.Docs.None {
+			if nd := workspace.DocsNotes(name, t.Commit, workspace.UnmatchedDocs(t.files, t.Settings.Docs.Patterns)); nd != nil {
+				for _, n := range nd.Notes {
+					logf("%s: %s", name, n.Message)
+				}
+				rel := fmt.Sprintf("facts/%s.docs.json", name)
+				if err := writeDoc(filepath.Join(out, rel), nd); err != nil {
+					return nil, err
+				}
+				m.Facts = append(m.Facts, rel)
+			}
+		}
 		keys := make([]string, 0, len(exts))
 		for k := range exts {
 			keys = append(keys, k)

@@ -308,6 +308,20 @@ func Build(ctx context.Context, c *Config, o BuildOptions) (*bundle.Manifest, er
 				return nil, err
 			}
 		}
+		if nd := docsNotes(co.repo.Name, co.revision, unmatchedDocs(co.files, co.repo.Docs)); nd != nil {
+			for _, n := range nd.Notes {
+				logf("%s: %s", co.repo.Name, n.Message)
+			}
+			rel := fmt.Sprintf("facts/%s.docs.json", co.repo.Name)
+			b, err := json.MarshalIndent(nd, "", "  ")
+			if err != nil {
+				return nil, err
+			}
+			if err := writeAtomic(filepath.Join(out, rel), b); err != nil {
+				return nil, err
+			}
+			m.Facts = append(m.Facts, rel)
+		}
 	}
 
 	anns, _ := filepath.Glob(filepath.Join(c.dir, c.Annotations, "*.json"))
@@ -682,6 +696,39 @@ func isDoc(file string, patterns []string) bool {
 		}
 	}
 	return false
+}
+
+// unmatchedDocs returns the docs patterns that match no file in files, in
+// their configured order: an allowlisted path that is missing (a typo, a
+// rename, or a branch that lacks it) is skipped, and says so (#6).
+func unmatchedDocs(files, patterns []string) []string {
+	var out []string
+	for _, p := range patterns {
+		found := false
+		for _, f := range files {
+			if isDoc(f, []string{p}) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// docsNotes is the facts document carrying one doc_not_found note per
+// unmatched docs pattern, or nil when every pattern matched.
+func docsNotes(repo, revision string, missing []string) *facts.Doc {
+	if len(missing) == 0 {
+		return nil
+	}
+	d := &facts.Doc{FactsVersion: facts.Version, Producer: facts.Producer{Name: "cartographer-docs", Version: "1"}, Repo: repo, Revision: revision}
+	for _, p := range missing {
+		d.Notes = append(d.Notes, facts.Note{Kind: "doc_not_found", File: p, Message: fmt.Sprintf("docs entry %q (allowlisted) matched no Markdown file at this revision; skipped", p)})
+	}
+	return d
 }
 
 func copyFile(src, dst string) error {

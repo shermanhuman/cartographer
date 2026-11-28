@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/shermanhuman/cartographer/internal/facts"
 	"io"
 	"io/fs"
 	"os"
@@ -66,6 +67,14 @@ func MapEnv(m map[string]string) []string { return mapEnv(m) }
 // IsDoc reports whether a tracked file is Markdown the docs patterns include
 // (no patterns: every *.md).
 func IsDoc(file string, patterns []string) bool { return isDoc(file, patterns) }
+
+// UnmatchedDocs returns the docs patterns that match no file.
+func UnmatchedDocs(files, patterns []string) []string { return unmatchedDocs(files, patterns) }
+
+// DocsNotes is the facts document noting each unmatched docs pattern, or nil.
+func DocsNotes(repo, revision string, missing []string) *facts.Doc {
+	return docsNotes(repo, revision, missing)
+}
 
 // CopyFile copies src to dst, creating dst's directory.
 func CopyFile(src, dst string) error { return copyFile(src, dst) }

@@ -788,3 +788,52 @@ func TestLegacyManagedSchemaDB(t *testing.T) {
 type otherDB struct{ *fakeDB }
 
 func (otherDB) Key() string { return "fake 2" }
+
+// #6: an allowlisted docs entry that matches nothing is skipped with a
+// warning in the build log and a doc_not_found note in the snapshot.
+func TestBuildWarnsMissingDocs(t *testing.T) {
+	ws, _, _ := setup(t)
+	c, err := Load(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Repos[0].Docs = []string{"docs/orders.md", "docs/ci.md"}
+	var log strings.Builder
+	out := filepath.Join(t.TempDir(), "snap")
+	m, err := Build(context.Background(), c, BuildOptions{Out: out, CacheDir: t.TempDir(), Now: time.Now(), Log: &log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), `shop-app: docs entry "docs/ci.md" (allowlisted) matched no Markdown file`) {
+		t.Errorf("no warning for the missing doc:\n%s", log.String())
+	}
+	if strings.Contains(log.String(), `"docs/orders.md"`) {
+		t.Errorf("warned about a doc that exists:\n%s", log.String())
+	}
+	b, err := bundle.Read(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notes []string
+	for _, d := range b.Facts {
+		for _, n := range d.Notes {
+			if n.Kind == "doc_not_found" {
+				notes = append(notes, n.File)
+			}
+		}
+	}
+	if strings.Join(notes, ",") != "docs/ci.md" {
+		t.Errorf("doc_not_found notes = %v, want [docs/ci.md]; facts %v", notes, m.Facts)
+	}
+}
+
+func TestUnmatchedDocs(t *testing.T) {
+	files := []string{"README.md", "docs/a.md", "docs/x/b.md"}
+	got := unmatchedDocs(files, []string{"README.md", "docs/", "guide/", "docs/*.txt", "CHANGES.md"})
+	if strings.Join(got, ",") != "guide/,docs/*.txt,CHANGES.md" {
+		t.Errorf("unmatchedDocs = %v", got)
+	}
+	if unmatchedDocs(files, nil) != nil || docsNotes("r", "c", nil) != nil {
+		t.Error("no patterns must mean no notes")
+	}
+}
