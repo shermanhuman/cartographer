@@ -488,6 +488,8 @@ func TestImplTraitSpan(t *testing.T) {
 		"impl<T: b::Service> r#for::Service for W4<T> ":                "r#for::Service ",
 		"impl /* for */ a::S for X ":                                   "/* for */ a::S ",
 		"impl<T> X<T> ":                                                "",
+		// A ] inside an attribute's string doesn't end it (F5-P1).
+		"#[doc = r#\"]\"#]\n#[doc = \"]\"]\nimpl a::S for X ": "a::S ",
 	} {
 		src := []byte(in + "{")
 		got := ""
