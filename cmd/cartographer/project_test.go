@@ -352,3 +352,13 @@ func TestOldDefaultStoreNameMeansCurrentStore(t *testing.T) {
 		t.Errorf("the old schema's file %s was created or opened", old)
 	}
 }
+
+// R2-M2 (#42): --db :memory: stays the in-memory store, never a file.
+func TestMemoryStoreStaysInMemory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var out bytes.Buffer
+	run(context.Background(), []string{"snapshots", "--db", ":memory:"}, &out)
+	if _, err := os.Stat(":memory:"); err == nil {
+		t.Error("--db :memory: wrote a file named :memory:")
+	}
+}

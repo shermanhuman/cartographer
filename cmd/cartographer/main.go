@@ -305,8 +305,10 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 	// (carto.db from schema 5 on) means this schema's default store: opening
 	// the old file would rebuild it, and project registrations already
 	// resolve to the new one (#33, R2-n18).
-	if abs, err := filepath.Abs(c.db); err == nil {
-		c.db = store.Resolve(abs)
+	if c.db != ":memory:" {
+		if abs, err := filepath.Abs(c.db); err == nil {
+			c.db = store.Resolve(abs)
+		}
 	}
 	if err := checkFormat(cmd, c.format); err != nil {
 		return err
