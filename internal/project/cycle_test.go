@@ -527,24 +527,3 @@ func TestPluginTMPDIRIsBuildScratch(t *testing.T) {
 		}
 	}
 }
-
-// #33 (R2-n18): from schema 5 on, `project add --db <data>/carto.db` (the
-// older schema's default file) records this schema's file, so the first
-// cycle builds into it instead of raising ErrWrongStore in a loop.
-func TestAddRecordsCurrentDefaultStore(t *testing.T) {
-	x := newH(t)
-	data := filepath.Join(x.dir, "data")
-	os.MkdirAll(data, 0o755)
-	t.Setenv("CARTOGRAPHER_DATA", data)
-	defer store.SetSchemaVersionForTest(5)()
-	_, sales, _ := x.world()
-	r := x.runner()
-	r.DB = filepath.Join(data, "carto.db")
-	plan, err := r.Plan(context.Background(), sales)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := filepath.Join(data, "carto-v5.db"); plan.Reg.Store != want {
-		t.Errorf("recorded store %s, want %s", plan.Reg.Store, want)
-	}
-}

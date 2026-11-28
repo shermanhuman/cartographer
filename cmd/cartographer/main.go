@@ -301,6 +301,13 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w (see `cartographer %s --help`)", cmd, err, cmd)
 	}
+	// --db naming an older schema's default store in the data directory
+	// (carto.db from schema 5 on) means this schema's default store: opening
+	// the old file would rebuild it, and project registrations already
+	// resolve to the new one (#33, R2-n18).
+	if abs, err := filepath.Abs(c.db); err == nil {
+		c.db = store.Resolve(abs)
+	}
 	if err := checkFormat(cmd, c.format); err != nil {
 		return err
 	}
