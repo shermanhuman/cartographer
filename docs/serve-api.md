@@ -31,6 +31,15 @@ A `#project=` page resolves its build once, through `/api/status`, then sends th
 - **On a `#project=` page:** the link keeps `project` and pins a snapshot only when you picked an older build. It keeps opening the newest build after rebuilds.
 - **Without a project:** the link pins the snapshot, as before.
 
+**Theme:** the UI is night (the Mapleset plum) by default and day as `data-theme="light"` on `<html>`. It picks, in order:
+
+1. `?theme=light` or `?theme=dark` in the query string (not the hash), for a host that frames the UI;
+2. the parent page's `data-theme` when framed on the same origin (any value containing `light` is day), followed live;
+3. the choice made with the switch in the top bar, kept in localStorage;
+4. the system's `prefers-color-scheme`.
+
+With 1 or 2 in force the switch is hidden, since the host decides. Print, PDF and SVG exports always use day.
+
 ## `GET /api/projects`
 
 Lists the projects registered with the store `serve` uses, as `cartographer project list` shows them for this store:

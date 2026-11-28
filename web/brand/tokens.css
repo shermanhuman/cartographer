@@ -1,0 +1,50 @@
+/* Mapleset colours. The art palette (Shoshone 5 by glottal) and the UI
+   roles around it; dark (plum) by default, light on request. */
+:root {
+  --art-plum: #31112d;
+  --art-wine: #7c183c;
+  --art-red: #de4c63;
+  --art-peach: #ff9f74;
+  --art-butter: #ffe18f;
+  --bg: #31112d;
+  --surface: #3d1a36;
+  --surface-raised: #4b2240;
+  --border: #6b3a57;
+  --border-strong: #a8607d;
+  --text: #f8edd8;
+  --text-muted: #d9b5a2;
+  --link: #ff9f74;
+  --link-hover: #ffe18f;
+  --accent: #de4c63;
+  --button: #ff9f74;
+  --on-button: #31112d;
+  --focus: #ffe18f;
+  --success: #8bd28d;
+  --warning: #ffe18f;
+  --danger: #f8767e;
+  --info: #b8b7f0;
+  color-scheme: dark;
+  --font-sans: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;   /* fonts/manrope.css */
+  --font-mono: "JetBrains Mono NL", ui-monospace, "SF Mono", "Cascadia Mono", monospace;   /* fonts/jetbrains-mono-nl.css */
+}
+
+[data-theme="light"] {
+  --bg: #fdf6e8;
+  --surface: #fbecd9;
+  --surface-raised: #ffffff;
+  --border: #e8caba;
+  --border-strong: #b06a6a;
+  --text: #31112d;
+  --text-muted: #73455b;
+  --link: #7c183c;
+  --link-hover: #31112d;
+  --accent: #de4c63;
+  --button: #7c183c;
+  --on-button: #fdf6e8;
+  --focus: #7c183c;
+  --success: #2c6a31;
+  --warning: #864f02;
+  --danger: #af283d;
+  --info: #585493;
+  color-scheme: light;
+}
