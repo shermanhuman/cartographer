@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -488,6 +489,8 @@ func TestImplTraitSpan(t *testing.T) {
 		"impl<T: b::Service> r#for::Service for W4<T> ":                "r#for::Service ",
 		"impl /* for */ a::S for X ":                                   "/* for */ a::S ",
 		"impl<T> X<T> ":                                                "",
+		// A ] inside an attribute's string doesn't end it (F5-P1).
+		"#[doc = r#\"]\"#]\n#[doc = \"]\"]\nimpl a::S for X ": "a::S ",
 	} {
 		src := []byte(in + "{")
 		got := ""
@@ -497,6 +500,61 @@ func TestImplTraitSpan(t *testing.T) {
 		if got != want {
 			t.Errorf("implTraitSpan(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// skipAttr ends an attribute at its own ], never at one inside a string,
+// raw string or char literal (F5-P1, R1-m2). Each input starts at the [.
+func TestSkipAttr(t *testing.T) {
+	for in, want := range map[string]string{
+		`[a] x`:                     `[a]`,
+		`[a(b[c])] x`:               `[a(b[c])]`,
+		`[doc = "]"] x`:             `[doc = "]"]`,
+		`[doc = "\"]"] x`:           `[doc = "\"]"]`,
+		`[doc = r"]"] x`:            `[doc = r"]"]`,
+		`[doc = r#"]"#] x`:          `[doc = r#"]"#]`,
+		`[doc = r##"]"#]"##] x`:     `[doc = r##"]"#]"##]`,
+		`[x = b"]"] x`:              `[x = b"]"]`,
+		`[x = br#"]"#] x`:           `[x = br#"]"#]`,
+		`[x = c"]"] x`:              `[x = c"]"]`,
+		`[x = cr#"a"]"#] x`:         `[x = cr#"a"]"#]`,
+		`[x = ']'] x`:               `[x = ']']`,
+		`[x = '''] ']'`:             `[x = ''']`,
+		`[x = 'é',']'] x`:           `[x = 'é',']']`,
+		`[x(for<'a> Fn(&'a u8))] x`: `[x(for<'a> Fn(&'a u8))]`,
+		`[bar(r)] x`:                `[bar(r)]`,
+		`[doc = r#"]"# x`:           ``, // unterminated
+		`[doc = "never closed] x`:   ``,
+	} {
+		got := ""
+		if k := skipAttr([]byte(in), 0, len(in)); k > 0 {
+			got = in[:k]
+		}
+		if got != want {
+			t.Errorf("skipAttr(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// end bounds the search.
+	if k := skipAttr([]byte("[a] x"), 0, 2); k != -1 {
+		t.Errorf("skipAttr past end = %d", k)
+	}
+}
+
+// The call scan skips an attribute the same way: a ] in its string doesn't
+// end it, so the call after it is still seen (R1-m2, rust.go's rustSyntax).
+func TestRustSyntaxSkipsAttributeStrings(t *testing.T) {
+	src := []byte("fn f() {\n    #[allow(x, reason = \"]\")]\n    #[doc = r#\"]\"#]\n    g(1);\n}\n")
+	d := &doc{path: "src/lib.rs", src: src, lines: lineStarts(src), d: &scipb.Document{}, occ: map[int][]int{}}
+	f := &fn{d: d, name: span{3, 4}, body: span{0, len(src)}, f: facts.Function{ID: "fixture:f/0"}}
+	d.fns = []*fn{f}
+	c := &conv{opt: Options{Lang: Rust}, out: &facts.Doc{}, docs: []*doc{d}}
+	c.rustSyntax()
+	var got []string
+	for _, call := range c.out.Calls {
+		got = append(got, fmt.Sprintf("%s/%d line %d", call.Target.Name, call.Target.Arity, call.Line))
+	}
+	if !slices.Equal(got, []string{"g/1 line 4"}) {
+		t.Errorf("calls %q, want g/1 at line 4", got)
 	}
 }
 

@@ -34,7 +34,7 @@ func EmbedTool(s *mcp.Server, prepare func(ctx context.Context) (*query.Q, error
 			var out string
 			switch in.Kind {
 			case "", "markdown":
-				out, err = render.Embed(ctx, q, in.Ref)
+				out, err = render.Embed(ctx, q, in.Ref, in.Depth, in.Max)
 			case "mermaid":
 				out, err = render.Mermaid(ctx, q, in.Ref, in.Depth, in.Max)
 				if err == nil {

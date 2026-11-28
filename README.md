@@ -75,8 +75,11 @@ in the anchor), `members` (anchor only), `extract` (`go`, `rust`, `elixir`,
 `javascript`, `kubernetes`), `docs` (an audited list of Markdown to carry;
 `false` for none; an entry that matches no Markdown file is skipped: the build
 log names each one and `status` counts them as `doc_not_found`), and where
-needed `source_roots`, `images` (container images built from this repo, so
-Kubernetes Services resolve to it),
+needed `source_roots` (folders to read, relative to the repo; omitted, Elixir
+reads `lib` and JavaScript `assets/js`. It is one list for both extractors, so
+a repo that sets it for Elixir must list its JavaScript roots too, as in
+`source_roots = ["lib", "test", "assets/js"]`; Go and Rust ignore it), `images`
+(container images built from this repo, so Kubernetes Services resolve to it),
 `[schema]` (how to build the database schema; `postgres = "managed"` runs a
 throwaway PostgreSQL), `[rust] build_scripts` and `contexts_depth`.
 

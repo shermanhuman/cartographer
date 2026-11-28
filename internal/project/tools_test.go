@@ -233,3 +233,46 @@ func TestJavaScriptToolsRunThePlugin(t *testing.T) {
 		t.Fatalf("plugin without --typescript: %v\n%s", err, out)
 	}
 }
+
+// With the real mise and an empty data directory, Elixir's tools install
+// (Erlang first, then Elixir naming it) and elixir runs on that Erlang. The
+// stand-in mise of TestElixirInstallNamesErlang accepts any argv; this is
+// the check that real mise takes ours (F6-P4). It downloads and may build
+// Erlang, so it is opt-in:
+//
+//	CARTOGRAPHER_REAL_MISE_INSTALL=1 go test -timeout 60m -run TestRealMiseInstallsElixir -v ./internal/project
+func TestRealMiseInstallsElixir(t *testing.T) {
+	if os.Getenv("CARTOGRAPHER_REAL_MISE_INSTALL") == "" {
+		t.Skip("set CARTOGRAPHER_REAL_MISE_INSTALL=1 to install Erlang and Elixir into a scratch MISE_DATA_DIR")
+	}
+	mise, err := exec.LookPath("mise")
+	if err != nil {
+		t.Fatal("mise not on PATH")
+	}
+	scratch := t.TempDir()
+	for k, d := range map[string]string{"MISE_DATA_DIR": "data", "MISE_CACHE_DIR": "cache", "MISE_STATE_DIR": "state"} {
+		t.Setenv(k, filepath.Join(scratch, d))
+	}
+	t.Setenv("PATH", strings.Join([]string{filepath.Dir(mise), "/usr/bin", "/bin"}, string(os.PathListSeparator)))
+	tools, err := project.ExtractorTools("elixir", map[string]string{"erlang": "28", "elixir": "1.19.5-otp-28"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &project.Mise{Bin: mise, Dir: scratch, Log: os.Stderr}
+	ctx := context.Background()
+	if err := m.Install(ctx, tools); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(m.Installs, " ") != "erlang@28 elixir@1.19.5-otp-28" {
+		t.Errorf("installed %v", m.Installs)
+	}
+	env, err := m.Env(ctx, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := runIn(t, env, scratch, "elixir", "-e", `IO.puts(System.version() <> " " <> System.otp_release())`)
+	// The last line: a system library can warn on stderr first.
+	if err != nil || !strings.HasSuffix(out, "\n1.19.5 28") && out != "1.19.5 28" {
+		t.Fatalf("elixir: %v\n%s", err, out)
+	}
+}
