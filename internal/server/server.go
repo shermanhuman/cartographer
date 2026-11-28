@@ -395,7 +395,7 @@ func (a *api) status(r *http.Request, q *query.Q) (any, error) {
 		return nil, fmt.Errorf("status: coverage: %w", err)
 	}
 	review := obj{}
-	rows, err := db.QueryContext(ctx, `SELECT status, count(*) FROM annotations WHERE snapshot_id = ? GROUP BY 1`, q.Snapshot)
+	rows, err := db.QueryContext(ctx, `SELECT status, count(*) FROM annotations WHERE snapshot_id = ? AND json_extract(body, '$.generated') IS NULL GROUP BY 1`, q.Snapshot)
 	if err != nil {
 		return nil, err
 	}

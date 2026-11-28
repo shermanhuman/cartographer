@@ -1,0 +1,51 @@
+package query
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/shermanhuman/cartographer/internal/bundle"
+	"github.com/shermanhuman/cartographer/internal/store"
+)
+
+const ordersMod = "shop-app:Shop.Orders"
+
+// newQWith imports the mini fixture with anns as its only annotations.
+func newQWith(t *testing.T, anns ...bundle.Annotation) *Q {
+	t.Helper()
+	b, err := bundle.Read("../../testdata/workspace-mini/snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Annotations = anns
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.ImportBundle(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	q, err := New(context.Background(), s, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return q
+}
+
+func genSummary(about, text string, stamps map[string]string) bundle.Annotation {
+	return bundle.Annotation{Kind: "summary", ID: "summary:" + about, About: about, Title: about, Summary: text,
+		Generated: &bundle.Generated{By: "cartographer:explain", At: "2026-12-01", Snapshot: "s0", Fingerprints: stamps}}
+}
+
+// map_find on a word found only in a summary returns the module it is
+// about, not a separate entry for the explanation.
+func TestFindSummaryWordReturnsModule(t *testing.T) {
+	q := newQWith(t, genSummary(ordersMod, "Prices quotations for customers.", nil))
+	out := render(t)(q.Find(context.Background(), "quotations", 0, 0))
+	has(t, out, "1 result(s)", "MOD "+ordersMod)
+	if strings.Contains(out, "ANN") || strings.Contains(out, "summary:") {
+		t.Errorf("the explanation is its own hit:\n%s", out)
+	}
+}

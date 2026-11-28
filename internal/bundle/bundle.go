@@ -6,12 +6,15 @@
 //	docs/<repo>/<path>.md     tracked Markdown, copied at build time
 //	annotations/*.json        human-reviewed journeys and notes
 //	annotations/<repo>/*.json a project's, kept per repo
+//	annotations/<repo>/generated/*.json
+//	                          a project's generated explanations, one per file
 package bundle
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -118,14 +121,99 @@ type Annotation struct {
 	Cites    []string          `json:"cites,omitempty"`
 	Reviewed map[string]string `json:"reviewed,omitempty"`
 	Steps    []Step            `json:"steps,omitempty"`
+
+	// Generated explanations (kinds summary, area, domain, and journey with
+	// draft set): About is the one entity or area the item explains,
+	// Members an area's contexts, and Generated what it was written against.
+	About     string     `json:"about,omitempty"`
+	Members   []string   `json:"members,omitempty"`
+	Draft     bool       `json:"draft,omitempty"`
+	Generated *Generated `json:"generated,omitempty"`
 }
 
+// Generated says who wrote an explanation and against which code: the
+// fingerprint of every entity it was written against, from the batch the
+// writer was given.
+type Generated struct {
+	By           string            `json:"by"`
+	Model        string            `json:"model,omitempty"`
+	At           string            `json:"at"`
+	Snapshot     string            `json:"snapshot"`
+	Fingerprints map[string]string `json:"fingerprints"`
+}
+
+// Step is one step of a journey, or one flow of a domain, whose own steps
+// nest one level (Steps).
 type Step struct {
 	ID       string            `json:"id"`
 	Title    string            `json:"title"`
 	Body     string            `json:"body,omitempty"`
 	Cites    []string          `json:"cites,omitempty"`
 	Reviewed map[string]string `json:"reviewed,omitempty"`
+	Steps    []Step            `json:"steps,omitempty"`
+}
+
+// GeneratedDir is where a repo's generated explanations live, under its
+// annotations folder (and under annotations/<repo>/ in a snapshot).
+const GeneratedDir = "generated"
+
+// AllCites is every id an annotation names: about, members, cites, and
+// those of its steps and their steps.
+func (a Annotation) AllCites() []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(ids ...string) {
+		for _, id := range ids {
+			if id != "" && !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+	}
+	add(a.About)
+	add(a.Members...)
+	add(a.Cites...)
+	var walk func([]Step)
+	walk = func(steps []Step) {
+		for _, s := range steps {
+			add(s.Cites...)
+			walk(s.Steps)
+		}
+	}
+	walk(a.Steps)
+	return out
+}
+
+// ParseGenerated reads one generated explanation file: {"annotations":
+// [item]} holding exactly one item with an id, a kind and a generated stamp.
+func ParseGenerated(raw []byte) (Annotation, error) {
+	var doc struct {
+		Annotations []json.RawMessage `json:"annotations"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return Annotation{}, err
+	}
+	if len(doc.Annotations) != 1 {
+		return Annotation{}, fmt.Errorf("want exactly one annotation, got %d", len(doc.Annotations))
+	}
+	var a Annotation
+	if err := json.Unmarshal(doc.Annotations[0], &a); err != nil {
+		return Annotation{}, err
+	}
+	if a.ID == "" || a.Kind == "" {
+		return Annotation{}, errors.New("the annotation needs id and kind")
+	}
+	if a.Generated == nil {
+		return Annotation{}, errors.New("the annotation has no generated stamp")
+	}
+	a.Raw = doc.Annotations[0]
+	return a, nil
+}
+
+// Skipped is a generated explanation file Read left out, and why.
+type Skipped struct {
+	File   string // under annotations/
+	Reason string
 }
 
 type Bundle struct {
@@ -134,6 +222,9 @@ type Bundle struct {
 	Facts       []*facts.Doc
 	Docs        []Doc
 	Annotations []Annotation
+	// Skipped lists generated explanation files that were malformed or
+	// repeated an id: they are left out, never failing the read.
+	Skipped []Skipped
 }
 
 // Read loads and validates a snapshot directory.
@@ -302,6 +393,29 @@ func Read(dir string) (*Bundle, error) {
 			a.Raw = r
 			b.Annotations = append(b.Annotations, a)
 		}
+	}
+	// Generated explanations: a bad file is skipped, never failing the read
+	// (a build would otherwise fail on every rebuild until it is fixed).
+	gen, _ := filepath.Glob(filepath.Join(dir, "annotations", "*", GeneratedDir, "*.json"))
+	sort.Strings(gen)
+	for _, p := range gen {
+		name, _ := filepath.Rel(filepath.Join(dir, "annotations"), p)
+		name = filepath.ToSlash(name)
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		a, err := ParseGenerated(raw)
+		if err != nil {
+			b.Skipped = append(b.Skipped, Skipped{name, err.Error()})
+			continue
+		}
+		if prev, ok := annFile[a.ID]; ok {
+			b.Skipped = append(b.Skipped, Skipped{name, fmt.Sprintf("duplicate annotation id %q (also in %s)", a.ID, prev)})
+			continue
+		}
+		annFile[a.ID] = name
+		b.Annotations = append(b.Annotations, a)
 	}
 	return b, nil
 }

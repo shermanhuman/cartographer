@@ -476,6 +476,9 @@ func catalog(ctx context.Context, q *query.Q) (any, error) {
 		return nil, err
 	}
 	for _, a := range anns {
+		if _, gen := a.Raw["generated"]; gen {
+			continue // generated explanations aren't catalog nodes (D19)
+		}
 		var members []string
 		for _, id := range a.cites() {
 			if known[id] {

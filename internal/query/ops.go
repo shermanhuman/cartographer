@@ -340,15 +340,17 @@ func (q *Q) docsAbout(ctx context.Context, d *output.Doc, id string) {
 // Citation is an annotation that cites an entity.
 type Citation struct{ ID, Kind, Title, Status string }
 
-// AnnotationsCiting lists the annotations whose body cites id. The body is
-// the authored JSON, where a citation holds the id as a JSON string; the id
-// is matched exactly as one (LIKE would treat _ and % as wildcards).
+// AnnotationsCiting lists the hand-written annotations whose body cites id.
+// The body is the authored JSON, where a citation holds the id as a JSON
+// string; the id is matched exactly as one (LIKE would treat _ and % as
+// wildcards). Generated explanations are listed apart (Explanations), so
+// they never fill an entity's annotations.
 func (q *Q) AnnotationsCiting(ctx context.Context, id string) ([]Citation, error) {
 	lit, err := json.Marshal(id)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.S.DB.QueryContext(ctx, `SELECT id, kind, title, status FROM annotations WHERE snapshot_id = ? AND (instr(body, ?) > 0 OR instr(body, ?) > 0) ORDER BY id`, q.Snapshot, string(lit), jsonLiteral(id))
+	rows, err := q.S.DB.QueryContext(ctx, `SELECT id, kind, title, status FROM annotations WHERE snapshot_id = ? AND (instr(body, ?) > 0 OR instr(body, ?) > 0) AND json_extract(body, '$.generated') IS NULL ORDER BY id`, q.Snapshot, string(lit), jsonLiteral(id))
 	if err != nil {
 		return nil, err
 	}
@@ -951,7 +953,7 @@ func (q *Q) Status(ctx context.Context) (*output.Doc, error) {
 			d.L("  %s", c.Line())
 		}
 	}
-	rows, err := q.S.DB.QueryContext(ctx, `SELECT status, count(*) FROM annotations WHERE snapshot_id = ? GROUP BY 1 ORDER BY 1`, q.Snapshot)
+	rows, err := q.S.DB.QueryContext(ctx, `SELECT status, count(*) FROM annotations WHERE snapshot_id = ? AND json_extract(body, '$.generated') IS NULL GROUP BY 1 ORDER BY 1`, q.Snapshot)
 	if err == nil {
 		var st []string
 		for rows.Next() {
@@ -965,6 +967,7 @@ func (q *Q) Status(ctx context.Context) (*output.Doc, error) {
 			d.L("annotations: %s", strings.Join(st, ", "))
 		}
 	}
+	q.explainedLines(ctx, d)
 	q.unreachedHandlers(ctx, d)
 	q.extractorNotes(ctx, d)
 	for _, n := range q.Notes {

@@ -51,7 +51,7 @@ func New(ctx context.Context, s *store.Store, snapshot string) (*Q, error) {
 // Entity is a resolved node of any kind.
 type Entity struct {
 	ID    string `json:"id"`
-	Kind  string `json:"kind"` // function, route, module, table, context, file, doc, annotation
+	Kind  string `json:"kind"` // function, route, module, table, context, area, file, doc, annotation
 	Label string `json:"label"`
 	Repo  string `json:"repo,omitempty"`
 	File  string `json:"file,omitempty"`
@@ -131,6 +131,7 @@ func (q *Q) get(ctx context.Context, id string) (*Entity, error) {
 	  UNION ALL SELECT id, 'context', name, repo, '', 0 FROM contexts WHERE snapshot_id = ?1 AND id = ?2
 	  UNION ALL SELECT 'file:' || repo || ':' || path, 'file', path, repo, path, 0 FROM files WHERE snapshot_id = ?1 AND 'file:' || repo || ':' || path = ?2
 	  UNION ALL SELECT 'doc:' || repo || ':' || path, 'doc', title, repo, path, 0 FROM docs WHERE snapshot_id = ?1 AND 'doc:' || repo || ':' || path = ?2
+	  UNION ALL SELECT id, 'area', title, '', '', 0 FROM annotations WHERE snapshot_id = ?1 AND id = ?2 AND kind = 'area'
 	  UNION ALL SELECT 'ann:' || id, 'annotation', title, '', '', 0 FROM annotations WHERE snapshot_id = ?1 AND 'ann:' || id = ?2
 	  LIMIT 1`, sid, id)
 	var e Entity
@@ -443,6 +444,8 @@ func abbrev(kind string) string {
 		return "DOC"
 	case "annotation":
 		return "ANN"
+	case "area":
+		return "AREA"
 	}
 	return strings.ToUpper(kind)
 }
@@ -456,7 +459,7 @@ func (q *Q) entityLine(e Entity) string {
 	if loc != "" {
 		s += "  " + loc
 	}
-	if e.Kind == "doc" || e.Kind == "annotation" || e.Kind == "route" {
+	if e.Kind == "doc" || e.Kind == "annotation" || e.Kind == "route" || e.Kind == "area" {
 		s += "  \"" + e.Label + "\""
 	}
 	return s
