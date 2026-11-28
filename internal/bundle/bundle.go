@@ -157,9 +157,9 @@ type Step struct {
 // annotations folder (and under annotations/<repo>/ in a snapshot).
 const GeneratedDir = "generated"
 
-// AllCites is every map id an annotation names: about (except a domain's,
-// which names the domain itself), members, cites, and those of its steps
-// and their steps.
+// AllCites is every map id an annotation names: about (except a domain's
+// or an overview's, which names the domain or project itself), members,
+// cites, and those of its steps and their steps.
 func (a Annotation) AllCites() []string {
 	var out []string
 	seen := map[string]bool{}
@@ -171,7 +171,7 @@ func (a Annotation) AllCites() []string {
 			}
 		}
 	}
-	if a.Kind != "domain" {
+	if a.Kind != "domain" && a.Kind != "overview" {
 		add(a.About)
 	}
 	add(a.Members...)

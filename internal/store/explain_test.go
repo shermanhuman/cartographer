@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/shermanhuman/cartographer/internal/bundle"
@@ -155,5 +156,88 @@ func TestHandlerRouteAndAreaCites(t *testing.T) {
 	s, _ = importWith(t, nil, area, note)
 	if got := statusOf(t, s, note.ID); got != StatusStale {
 		t.Errorf("handler gone: %q", got)
+	}
+}
+
+// A1-3: an area listing itself among its members neither loops nor
+// counts as fresh; only contexts are members.
+func TestAreaNamingItselfIsStale(t *testing.T) {
+	self := bundle.Annotation{Kind: "area", ID: "area:shop-app:loop", About: "area:shop-app:loop", Title: "Loop", Summary: "x",
+		Members: []string{"area:shop-app:loop"}, Generated: &bundle.Generated{By: "x", At: "2026-12-01", Snapshot: "s1", Fingerprints: map[string]string{}}}
+	s, _ := importWith(t, nil, self)
+	if got := statusOf(t, s, self.ID); got != StatusStale {
+		t.Fatalf("self-member area: %q", got)
+	}
+}
+
+// R1-m5: route, table and file fingerprints follow what they stand for:
+// a route its handler's code, a table its columns, a file its functions.
+func TestRouteTableFileFingerprints(t *testing.T) {
+	ctx := context.Background()
+	ctrl := "shop-app:ShopWeb.OrderController.create/2"
+	withRoute := func(fp string) func(*bundle.Bundle) {
+		return func(b *bundle.Bundle) {
+			setFingerprint(ctrl, fp)(b)
+			for _, d := range b.Facts {
+				if d.Repo == "shop-app" {
+					d.Routes = []facts.Route{{ID: "shop-app:route:POST /orders", Method: "POST", Path: "/orders", Handler: ctrl, File: "lib/shop_web/order_controller.ex"}}
+				}
+				for i := range d.Tables {
+					if d.Tables[i].ID == "public.orders" && fp != "h1" {
+						d.Tables[i].Columns = append(d.Tables[i].Columns, facts.Column{Name: "note", Type: "text"})
+					}
+				}
+			}
+		}
+	}
+	a, sa := importWith(t, withRoute("h1"))
+	b, sb := importWith(t, withRoute("h1-edited"))
+	for _, id := range []string{"shop-app:route:POST /orders", "public.orders", "file:shop-app:lib/shop_web/order_controller.ex"} {
+		pa, oka, _ := (&Prints{Q: a.DB, Snapshot: sa}).Get(ctx, id)
+		pb, okb, _ := (&Prints{Q: b.DB, Snapshot: sb}).Get(ctx, id)
+		if !oka || !okb || pa == pb {
+			t.Errorf("%s: %q (%v) then %q (%v), want two different fingerprints", id, pa, oka, pb, okb)
+		}
+	}
+}
+
+type countingQ struct {
+	Querier
+	n int
+}
+
+func (c *countingQ) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+	c.n++
+	return c.Querier.QueryContext(ctx, q, args...)
+}
+
+func (c *countingQ) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+	c.n++
+	return c.Querier.QueryRowContext(ctx, q, args...)
+}
+
+// R1-m1 / A1-11: module and context fingerprints come from one load, not
+// a query per module.
+func TestModuleFingerprintsLoadOnce(t *testing.T) {
+	s, sid := importWith(t, nil)
+	cq := &countingQ{Querier: s.DB}
+	p := &Prints{Q: cq, Snapshot: sid}
+	for _, id := range []string{orders, billing, "shop-app:ShopWeb.OrderController", "ctx:shop-app:Shop.Orders", "ctx:shop-app:Shop.Billing"} {
+		if _, ok, err := p.Get(context.Background(), id); err != nil || !ok {
+			t.Fatalf("%s: %v %v", id, ok, err)
+		}
+	}
+	if cq.n > 2 {
+		t.Fatalf("%d queries for five module and context fingerprints, want the 2 of one load", cq.n)
+	}
+}
+
+// A1-7 / R1-m5: a generated file bundle.Read skipped is noted at import.
+func TestSkippedGeneratedFileIsNoted(t *testing.T) {
+	s, _ := importWith(t, func(b *bundle.Bundle) {
+		b.Skipped = []bundle.Skipped{{File: "shop-app/generated/bad.json", Reason: "unexpected end of JSON input"}}
+	})
+	if n := count(t, s, `SELECT count(*) FROM notes WHERE kind = 'explanation_skipped' AND repo = 'shop-app' AND file = 'shop-app/generated/bad.json'`); n != 1 {
+		t.Fatalf("%d notes", n)
 	}
 }

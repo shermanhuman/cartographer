@@ -45,6 +45,13 @@ type Prints struct {
 	Snapshot string
 	Areas    map[string][]string
 	memo     map[string]print
+	// Loaded once (load): every function's fingerprint and module, and
+	// each module's functions and each context's modules.
+	loaded  bool
+	fnPrint map[string]string
+	modFns  map[string][]string
+	ctxMods map[string][]string
+	busy    map[string]bool // ids being computed (an area naming itself)
 }
 
 type print struct {
@@ -75,12 +82,64 @@ func (p *Prints) Get(ctx context.Context, id string) (string, bool, error) {
 	if v, ok := p.memo[id]; ok {
 		return v.fp, v.ok, nil
 	}
+	if err := p.load(ctx); err != nil {
+		return "", false, err
+	}
+	if p.busy[id] {
+		return "", false, nil // a cycle (an area among its own members) names nothing
+	}
+	p.busy[id] = true
 	fp, ok, err := p.compute(ctx, id)
+	delete(p.busy, id)
 	if err != nil {
 		return "", false, err
 	}
 	p.memo[id] = print{fp, ok}
 	return fp, ok, nil
+}
+
+// load reads every function, module and context of the snapshot in three
+// queries, so a module's or context's fingerprint needs no query of its own.
+func (p *Prints) load(ctx context.Context) error {
+	if p.loaded {
+		return nil
+	}
+	p.loaded = true
+	p.busy = map[string]bool{}
+	p.fnPrint, p.modFns, p.ctxMods = map[string]string{}, map[string][]string{}, map[string][]string{}
+	rows, err := p.Q.QueryContext(ctx, `SELECT id, module, fingerprint FROM functions WHERE snapshot_id = ?`, p.Snapshot)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id, mod, fp string
+		if err := rows.Scan(&id, &mod, &fp); err != nil {
+			rows.Close()
+			return err
+		}
+		p.fnPrint[id] = fp
+		p.modFns[mod] = append(p.modFns[mod], id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows, err = p.Q.QueryContext(ctx, `SELECT id, context FROM modules WHERE snapshot_id = ?`, p.Snapshot)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, c string
+		if err := rows.Scan(&id, &c); err != nil {
+			return err
+		}
+		if _, ok := p.modFns[id]; !ok {
+			p.modFns[id] = []string{}
+		}
+		p.ctxMods[c] = append(p.ctxMods[c], id)
+	}
+	return rows.Err()
 }
 
 // Known reports whether id names something in the snapshot.
@@ -135,18 +194,19 @@ func (p *Prints) compute(ctx context.Context, id string) (string, bool, error) {
 		if !ok {
 			return "", false, nil
 		}
+		for _, m := range members {
+			if !strings.HasPrefix(m, "ctx:") {
+				return "", false, nil // an area groups contexts, nothing else
+			}
+		}
 		fp, err := p.hashMembers(ctx, "area", append([]string(nil), members...))
 		return fp, true, err
 	case strings.HasPrefix(id, "ctx:"):
-		var n int
-		if ok, err := p.row(ctx, `SELECT count(*) FROM contexts WHERE snapshot_id = ? AND id = ?`, []any{id}, &n); err != nil || !ok || n == 0 {
-			return "", false, err
+		mods, ok := p.ctxMods[id]
+		if !ok {
+			return "", false, nil
 		}
-		mods, err := p.list(ctx, `SELECT id FROM modules WHERE snapshot_id = ? AND context = ?`, id)
-		if err != nil {
-			return "", false, err
-		}
-		fp, err := p.hashMembers(ctx, "context", mods)
+		fp, err := p.hashMembers(ctx, "context", append([]string(nil), mods...))
 		return fp, true, err
 	case strings.HasPrefix(id, "file:"):
 		var n int
@@ -160,19 +220,11 @@ func (p *Prints) compute(ctx context.Context, id string) (string, bool, error) {
 		fp, err := p.hashMembers(ctx, "file", nodes)
 		return fp, true, err
 	}
-	var fp string
-	if ok, err := p.row(ctx, `SELECT fingerprint FROM functions WHERE snapshot_id = ? AND id = ?`, []any{id}, &fp); err != nil || ok {
-		return fp, ok, err
+	if fp, ok := p.fnPrint[id]; ok {
+		return fp, true, nil
 	}
-	var n int
-	if ok, err := p.row(ctx, `SELECT count(*) FROM modules WHERE snapshot_id = ? AND id = ?`, []any{id}, &n); err != nil {
-		return "", false, err
-	} else if ok && n > 0 {
-		fns, err := p.list(ctx, `SELECT id FROM functions WHERE snapshot_id = ? AND module = ?`, id)
-		if err != nil {
-			return "", false, err
-		}
-		fp, err := p.hashMembers(ctx, "module", fns)
+	if fns, ok := p.modFns[id]; ok {
+		fp, err := p.hashMembers(ctx, "module", append([]string(nil), fns...))
 		return fp, true, err
 	}
 	var method, path, handler string
@@ -273,3 +325,29 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+// RepoOfID is the repo a generated explanation's file belongs in, from its
+// id alone (so an explanation whose subject is gone still has one): ids
+// are summary:<about>, tour:<about>, area:<repo>:…, domain:<repo>:…,
+// overview:<repo>, and a map id starts with its repo (ctx: and file: ids
+// after their prefix).
+func RepoOfID(id string) string {
+	for _, k := range []string{"summary:", "tour:"} {
+		id = strings.TrimPrefix(id, k)
+	}
+	for _, k := range []string{"ctx:", "file:", AreaPrefix, DomainPrefix, OverviewPrefix} {
+		if rest, ok := strings.CutPrefix(id, k); ok {
+			id = rest
+			break
+		}
+	}
+	repo, _, _ := strings.Cut(id, ":")
+	return repo
+}
+
+// OverviewPrefix starts an overview's id (overview:<anchor repo>); its
+// about is ProjectPrefix and the project's name.
+const (
+	OverviewPrefix = "overview:"
+	ProjectPrefix  = "project:"
+)

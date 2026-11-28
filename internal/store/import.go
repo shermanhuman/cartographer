@@ -206,6 +206,16 @@ func (im *importer) run() error {
 	if err := im.docs(); err != nil {
 		return err
 	}
+	if err := im.handlerEntities(); err != nil {
+		return err
+	}
+	for _, sk := range im.b.Skipped {
+		repo, _, _ := strings.Cut(sk.File, "/")
+		if err := im.exec(`INSERT INTO notes(snapshot_id, repo, kind, file, message) VALUES (?,?,?,?,?)`, im.sid, repo, "explanation_skipped", sk.File,
+			"generated explanation "+sk.File+" skipped: "+sk.Reason); err != nil {
+			return err
+		}
+	}
 	if err := im.annotations(); err != nil {
 		return err
 	}
@@ -649,6 +659,33 @@ func (im *importer) annotations() error {
 		}
 		if err := im.entity("ann:"+a.ID, "annotation", a.Title, a.Summary); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// handlerEntities makes each event handler (function|event, D27) a search
+// entity, so its summary's words find it.
+func (im *importer) handlerEntities() error {
+	fns := make([]string, 0, len(im.handlers))
+	for fn := range im.handlers {
+		fns = append(fns, fn)
+	}
+	sort.Strings(fns)
+	for _, fn := range fns {
+		seen := map[string]bool{}
+		for _, h := range im.handlers[fn] {
+			if h.Event == "" || seen[h.Event] {
+				continue
+			}
+			seen[h.Event] = true
+			lbl := fn
+			if f, ok := im.funcs[fn]; ok {
+				lbl = label(f, im.modules)
+			}
+			if err := im.entity(fn+"|"+h.Event, "handler", lbl+"|"+h.Event, h.Event); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
