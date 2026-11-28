@@ -343,7 +343,7 @@ func printResult(ctx context.Context, w io.Writer, s *store.Store, name string, 
 
 // projectCmd is `cartographer project add|remove|list|init`.
 func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error {
-	usage := errors.New("usage: cartographer project add <member checkout | owner/name> [--yes] | remove <name> | list | init <checkout> [--project NAME --anchor owner/name]")
+	usage := errors.New("usage: cartographer project add <member checkout | owner/name> [--yes] [--move] | remove <name> | list | init <checkout> [--project NAME --anchor owner/name]")
 	if len(pos) == 0 {
 		return usage
 	}
@@ -448,6 +448,12 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 		}
 		reg := plan.Reg
 		if old, err := project.Load(sd, reg.Name); err == nil {
+			if old.Store != "" && !project.SamePath(old.Store, store.Resolve(reg.Store)) && !c.move {
+				return fmt.Errorf("project %s is registered against store %s, not %s; registering here would move its rebuilds and status to the new store. Pass --move to move it, or, for a separate scratch map, set CARTOGRAPHER_STATE, CARTOGRAPHER_DATA and XDG_CACHE_HOME to scratch directories", reg.Name, old.Store, store.Resolve(reg.Store))
+			}
+			if project.SamePath(old.Store, store.Resolve(reg.Store)) {
+				reg.Store = old.Store // the same store, however it was spelled
+			}
 			fmt.Fprintf(w, "project %s is already registered (anchor %s, store %s); registering replaces it\n", reg.Name, old.Anchor, old.Store)
 		}
 		fmt.Fprintf(w, "project %s, anchor %s:\n", reg.Name, reg.Anchor)

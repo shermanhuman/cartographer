@@ -97,7 +97,9 @@ rebuilds run the schema step, rust-analyzer's build scripts and the
 commands members declare. A member with no checkout gets its `git clone`
 command; nothing is cloned for you. The project's maps are built into the
 store `project add` ran against (its `--db`) and no other; `refresh --head`
-refuses that store and the default one.
+refuses that store and the default one. Running `project add` again with a
+different `--db` is refused unless you pass `--move`, so a scratch build can't
+quietly take over a project's rebuilds.
 
 From then on the map keeps itself current. When you use cartographer (a query
 or `status`, an MCP tool call, the web map loading its status; not `project`,
