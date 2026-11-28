@@ -204,7 +204,7 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.local, "local", false, "snapshot each checkout at its HEAD, located like freshness (siblings, [checkouts]); no fetch, no token")
 	fs.BoolVar(&c.background, "background", false, "with --local: an automatic rebuild; output goes to the workspace's rebuild log in the data dir")
 	fs.Var(&c.refs, "ref", "repo=revision to snapshot instead of the configured ref (repeatable)")
-	fs.IntVar(&c.max, "max", 0, "max diagram nodes (mermaid; default 40)")
+	fs.IntVar(&c.max, "max", 0, "max diagram nodes (mermaid, embed; default 40)")
 	fs.IntVar(&c.port, "port", server.DefaultPort, "serve: port on 127.0.0.1")
 	fs.BoolVar(&c.open, "open", false, "serve: open the browser")
 	fs.BoolVar(&c.pdf, "pdf", false, "export: write a PDF")
@@ -676,7 +676,7 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		if cmd == "mermaid" {
 			out, err = render.Mermaid(ctx, q, pos[0], c.depth, c.max)
 		} else {
-			out, err = render.Embed(ctx, q, pos[0])
+			out, err = render.Embed(ctx, q, pos[0], c.depth, c.max)
 		}
 		if err != nil {
 			return err

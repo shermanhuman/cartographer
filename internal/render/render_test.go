@@ -104,7 +104,7 @@ func TestEmbedGolden(t *testing.T) {
 		"embed-charge.md": "Shop.Billing.charge/2",
 		"embed-table.md":  "public.orders",
 	} {
-		got, err := Embed(ctx, q, ref)
+		got, err := Embed(ctx, q, ref, 0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +113,7 @@ func TestEmbedGolden(t *testing.T) {
 		}
 		golden(t, name, got)
 	}
-	got, _ := Embed(ctx, q, "Shop.Billing.charge/2")
+	got, _ := Embed(ctx, q, "Shop.Billing.charge/2", 0, 0)
 	for _, want := range []string{
 		"https://github.com/example/shop-app/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/lib/shop/billing.ex#L5",
 		"```mermaid\ngraph LR",
