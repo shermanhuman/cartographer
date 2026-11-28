@@ -47,12 +47,22 @@ func rebuildEnabled(c *common, log io.Writer) bool {
 		}
 		return false
 	}
-	for _, w := range cfg.Warnings {
-		if log != nil {
-			fmt.Fprintln(log, "cartographer:", w)
-		}
-	}
+	configWarnings(cfg, log)
 	return cfg.AutoRebuildOn()
+}
+
+// errOut is where commands print warnings (stderr; tests swap it).
+var errOut io.Writer = os.Stderr
+
+// configWarnings prints the user config entries Load ignored, so a typo
+// shows the moment a command reads the config (#19).
+func configWarnings(cfg *userconfig.Config, log io.Writer) {
+	if log == nil {
+		return
+	}
+	for _, w := range cfg.Warnings {
+		fmt.Fprintln(log, "cartographer:", w)
+	}
 }
 
 // withSignals cancels ctx on SIGINT/SIGTERM, so commands that run plugins

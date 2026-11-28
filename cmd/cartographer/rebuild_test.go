@@ -251,7 +251,7 @@ func TestQuerySpawnsADetachedRebuild(t *testing.T) {
 	register(t, ws)
 	d := rebuild.Dir{Path: filepath.Dir(db)}
 	start := time.Now()
-	if st := cli(t, db, "status", "--no-pull"); !strings.Contains(st, "1 commits behind") {
+	if st := cli(t, db, "status", "--no-pull"); !strings.Contains(st, "1 commit behind") {
 		t.Fatalf("status:\n%s", st)
 	}
 	settle(t, d, "mini", start)
