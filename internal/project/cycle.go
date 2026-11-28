@@ -111,13 +111,18 @@ var hookLocked = func() {}
 
 // ErrWrongStore is a main cycle asked to build into a store other than the
 // one its project was registered with.
-type ErrWrongStore struct{ Project, Store, DB string }
+type ErrWrongStore struct{ Project, Entry, Store, DB string }
 
 func (e *ErrWrongStore) Error() string {
 	if e.Store == "" {
 		return fmt.Sprintf("project %s records no store: run `cartographer project add` for it again", e.Project)
 	}
-	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run project add again with this --db to move it", e.Project, e.Store, e.DB, e.Store)
+	target := e.Entry // the checkout the project was registered from
+	if target == "" {
+		target = "<member checkout>"
+	}
+
+	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `cartographer project add %s --db %s --move` to move it", e.Project, e.Store, e.DB, e.Store, shellQuote(target), shellQuote(e.DB))
 }
 
 func (r *Runner) cycle(ctx context.Context, name string, force bool) (Result, error) {
@@ -127,7 +132,7 @@ func (r *Runner) cycle(ctx context.Context, name string, force bool) (Result, er
 	if reg, err := Load(r.StateDir, name); errors.Is(err, os.ErrNotExist) {
 		return Result{}, fmt.Errorf("project %s is not registered", name)
 	} else if err == nil && !reg.InStore(r.DB) {
-		return Result{}, &ErrWrongStore{Project: name, Store: reg.Store, DB: r.DB}
+		return Result{}, &ErrWrongStore{Project: name, Entry: reg.Entry, Store: reg.Store, DB: r.DB}
 	}
 	now := r.now().UTC()
 	st, err := LoadState(r.StateDir, name)
@@ -641,4 +646,15 @@ func (r *Runner) Head(ctx context.Context, from string) (Result, error) {
 		return Result{}, err
 	}
 	return Result{Imported: true, Snapshot: snap}, nil
+}
+
+// shellQuote quotes s for a POSIX shell when it holds anything but plain
+// path characters, so advice with a path can be pasted as is.
+func shellQuote(s string) string {
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:@<>", r)) {
+			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+		}
+	}
+	return s
 }
