@@ -63,6 +63,17 @@ Sharing (GitHub Markdown, PDF, SVG):
          (--around <ref> [--depth N] | --context <name> | --table <name> | --annotation <id>)
                               print view through headless Chrome (optional)
 
+Explaining (an agent's cartographer:explain skill runs these):
+  explain todo [project] [--from DIR]... [--kind summary|entry|area|tour|domain] [--batch N]
+                              JSON batches of what has no explanation or a stale one, each
+                              with its mapped commit and fingerprints; --from worktrees'
+                              unmerged explanation files count as written
+  explain add FILE --to DIR [--repo NAME] [--model M]
+                              check, stamp and write the explanations in FILE into the
+                              repo worktree DIR (.cartographer/annotations/generated/)
+  explain list [project] [--from DIR]...
+                              every explanation with its status (generated or stale)
+
 UI:
   serve [--port 7878] [--open]  browse the map at http://127.0.0.1:7878 (loopback only)
 
@@ -155,6 +166,28 @@ type common struct {
 	rustBuildScripts                            bool
 	yes, head, move                             bool
 	from, projectName, anchor                   string
+	froms                                       []string // every --from (explain todo/list)
+	to, kind, model                             string
+	batch                                       int
+}
+
+// fromFlag keeps every --from (explain todo takes several) and the last
+// one (refresh --head takes one).
+type fromFlag struct {
+	all  *[]string
+	last *string
+}
+
+func (f fromFlag) String() string {
+	if f.last == nil {
+		return ""
+	}
+	return *f.last
+}
+func (f fromFlag) Set(v string) error {
+	*f.all = append(*f.all, v)
+	*f.last = v
+	return nil
 }
 
 type refFlags map[string]string
@@ -225,7 +258,11 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.yes, "yes", false, "project add: register without asking")
 	fs.BoolVar(&c.move, "move", false, "project add: move a registered project to another --db store")
 	fs.BoolVar(&c.head, "head", false, "refresh: build the working copies as they are (with --from and its own --db)")
-	fs.StringVar(&c.from, "from", "", "refresh --head: a member checkout of the project to build")
+	fs.Var(fromFlag{&c.froms, &c.from}, "from", "refresh --head: a member checkout of the project to build; explain todo/list: a repo worktree whose explanation files count as written (repeatable)")
+	fs.StringVar(&c.to, "to", "", "explain add: the repo worktree to write the explanation files into")
+	fs.StringVar(&c.kind, "kind", "", "explain todo: summary, entry, area, tour or domain (comma-separated; default all)")
+	fs.IntVar(&c.batch, "batch", 20, "explain todo: items per batch")
+	fs.StringVar(&c.model, "model", "", "explain add: the model that wrote the explanations (generated.model)")
 	fs.StringVar(&c.projectName, "project", "", "project init: the project the repo belongs to")
 	fs.StringVar(&c.anchor, "anchor", "", "project init: the anchor repo (owner/name) holding the member list")
 	return fs
@@ -317,6 +354,8 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		return nil
 	case "project":
 		return projectCmd(ctx, w, &c, pos)
+	case "explain":
+		return explainCmd(ctx, w, &c, pos)
 	case "refresh":
 		dbSet := os.Getenv("CARTOGRAPHER_DB") != ""
 		fs.Visit(func(f *flag.Flag) { dbSet = dbSet || f.Name == "db" })

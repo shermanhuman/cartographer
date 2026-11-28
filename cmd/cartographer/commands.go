@@ -34,10 +34,11 @@ var commandFlags = map[string]string{
 	"validate-facts": "", "plugins-dir": "", "version": "",
 	"extract": "lang repo root revision rust-build-scripts cargo-target-dir",
 	"project": "db plugins yes move project anchor", "refresh": "db plugins head from background",
+	"explain": "db snapshot no-pull no-rebuild from to kind batch model repo format",
 }
 
 // jsonCommands are the queries that --format json applies to.
-var jsonCommands = []string{"status", "find", "show", "entity", "callers", "callees", "impact", "path", "table", "context"}
+var jsonCommands = []string{"status", "find", "show", "entity", "callers", "callees", "impact", "path", "table", "context", "explain"}
 
 func checkFormat(cmd, format string) error {
 	switch format {

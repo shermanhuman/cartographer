@@ -1,0 +1,410 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/shermanhuman/cartographer/internal/explain"
+	"github.com/shermanhuman/cartographer/internal/facts"
+)
+
+// The two-repo explain fixture, workspace "two": shop (Elixir-like: a
+// route, a LiveView handler, three source modules and a test module) and
+// engine (Rust-like: no routes or handlers, so entry points are candidates).
+const (
+	sOrders  = "shop:Shop.Orders"
+	sBilling = "shop:Shop.Billing"
+	sCtrl    = "shop:ShopWeb.OrderController"
+	sLive    = "shop:ShopWeb.OrderLive"
+	sTest    = "shop:Shop.OrdersTest"
+	eRender  = "engine:core::render"
+	route    = "shop:route:POST /orders"
+	handler  = "shop:ShopWeb.OrderLive.handle_event/3|save"
+)
+
+func fn(mod, name string, arity int, fp, file string) facts.Function {
+	return facts.Function{ID: mod + "." + name + "/" + itoa(arity), Module: mod, Name: name, Arity: arity, MinArity: arity, File: file, Line: 1, Fingerprint: fp}
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+// twoRepoSnapshot writes the fixture as snapshot id with Shop.Orders.create's
+// fingerprint createFP, and returns its directory.
+func twoRepoSnapshot(t *testing.T, id, createFP string) string {
+	t.Helper()
+	dir := t.TempDir()
+	call := func(from, to string) facts.Call {
+		return facts.Call{From: from, To: to, Kind: "remote", Precision: "precise"}
+	}
+	shop := &facts.Doc{FactsVersion: 3, Producer: facts.Producer{Name: "test", Version: "1"}, Repo: "shop", Revision: strings.Repeat("a", 40),
+		Files: []facts.File{
+			{Path: "lib/orders.ex", Language: "elixir", Category: "source"}, {Path: "lib/billing.ex", Language: "elixir", Category: "source"},
+			{Path: "lib/ctrl.ex", Language: "elixir", Category: "source"}, {Path: "lib/live.ex", Language: "elixir", Category: "source"},
+			{Path: "lib/router.ex", Language: "elixir", Category: "source"}, {Path: "test/orders_test.exs", Language: "elixir", Category: "test"},
+		},
+		Modules: []facts.Module{
+			{ID: sOrders, Name: "Shop.Orders", File: "lib/orders.ex"}, {ID: sBilling, Name: "Shop.Billing", File: "lib/billing.ex"},
+			{ID: sCtrl, Name: "ShopWeb.OrderController", File: "lib/ctrl.ex"}, {ID: sLive, Name: "ShopWeb.OrderLive", File: "lib/live.ex"},
+			{ID: sTest, Name: "Shop.OrdersTest", File: "test/orders_test.exs"},
+		},
+		Functions: []facts.Function{
+			fn(sOrders, "create", 2, createFP, "lib/orders.ex"), fn(sOrders, "total", 1, "o2", "lib/orders.ex"),
+			fn(sBilling, "charge", 2, "b1", "lib/billing.ex"), fn(sCtrl, "create", 2, "c1", "lib/ctrl.ex"),
+			fn(sLive, "handle_event", 3, "l1", "lib/live.ex"), fn(sTest, "test_create", 1, "t1", "test/orders_test.exs"),
+		},
+		Calls: []facts.Call{
+			call(sCtrl+".create/2", sOrders+".create/2"), call(sOrders+".create/2", sBilling+".charge/2"),
+			call(sOrders+".create/2", sOrders+".total/1"), call(sLive+".handle_event/3", sOrders+".create/2"),
+			call(sTest+".test_create/1", sOrders+".create/2"),
+		},
+		Routes:        []facts.Route{{ID: route, Method: "POST", Path: "/orders", Handler: sCtrl + ".create/2", File: "lib/router.ex", Line: 3, Precision: "precise"}},
+		EventHandlers: []facts.EventHandler{{Function: sLive + ".handle_event/3", Event: "save", Source: "head", Line: 4}},
+	}
+	engine := &facts.Doc{FactsVersion: 3, Producer: facts.Producer{Name: "test", Version: "1"}, Repo: "engine", Revision: strings.Repeat("b", 40),
+		Files:   []facts.File{{Path: "src/render.rs", Language: "rust", Category: "source"}},
+		Modules: []facts.Module{{ID: eRender, Name: "core::render", Namespace: []string{"core", "render"}, File: "src/render.rs"}},
+		Functions: []facts.Function{
+			fn(eRender, "main", 0, "m1", "src/render.rs"), fn(eRender, "draw", 1, "d1", "src/render.rs"),
+			{ID: eRender + ".Frame[impl Display].fmt/2", Module: eRender, Name: "fmt", Arity: 2, MinArity: 2, File: "src/render.rs", Line: 9, Fingerprint: "f1"},
+			fn(eRender, "anonymous@3:4", 0, "a1", "src/render.rs"),
+		},
+		Calls: []facts.Call{call(eRender+".main/0", eRender+".draw/1")},
+	}
+	for name, d := range map[string]*facts.Doc{"shop": shop, "engine": engine} {
+		writeJSON(t, filepath.Join(dir, "facts", name+".json"), d)
+	}
+	writeJSON(t, filepath.Join(dir, "manifest.json"), map[string]any{
+		"snapshot_format": 3, "id": id, "created_at": "2026-12-0" + id[len(id)-1:] + "T00:00:00Z", "workspace": "two", "source": "main",
+		"repos": []map[string]string{
+			{"name": "engine", "url": "https://github.com/acme/engine", "revision": strings.Repeat("b", 40)},
+			{"name": "shop", "url": "https://github.com/acme/shop", "revision": strings.Repeat("a", 40)},
+		},
+		"facts": []string{"facts/engine.json", "facts/shop.json"}, "contexts": map[string]int{"depth": 2},
+	})
+	return dir
+}
+
+func writeJSON(t *testing.T, p string, v any) {
+	t.Helper()
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// explainWorld imports snapshot s1 and makes a worktree per repo.
+type explainWorld struct {
+	t            *testing.T
+	db           string
+	shop, engine string // worktrees
+	dir          string
+}
+
+func newExplainWorld(t *testing.T) *explainWorld {
+	t.Helper()
+	x := &explainWorld{t: t, db: filepath.Join(t.TempDir(), "carto.db"), dir: t.TempDir()}
+	t.Chdir(t.TempDir())
+	cli(t, x.db, "import", twoRepoSnapshot(t, "snapshot-s1", "o1"))
+	for name, p := range map[string]*string{"shop": &x.shop, "engine": &x.engine} {
+		*p = filepath.Join(x.dir, name+"-explain")
+		os.MkdirAll(*p, 0o755)
+		gitIn(t, *p, "init", "-q", "-b", "explain/one")
+		gitIn(t, *p, "remote", "add", "origin", "git@github.com:acme/"+name+".git")
+	}
+	return x
+}
+
+func (x *explainWorld) todo(args ...string) *explain.Todo {
+	x.t.Helper()
+	out := cli(x.t, x.db, append([]string{"explain", "todo", "two"}, args...)...)
+	var td explain.Todo
+	if err := json.Unmarshal([]byte(out), &td); err != nil {
+		x.t.Fatalf("todo output: %v\n%s", err, out)
+	}
+	return &td
+}
+
+func abouts(td *explain.Todo) []string {
+	var out []string
+	for _, b := range td.Batches {
+		for _, it := range b.Items {
+			out = append(out, it.About)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// add writes an add file holding batch's fingerprints and items, and runs
+// explain add into worktree; it returns the output and error.
+func (x *explainWorld) add(fps map[string]string, snapshot, worktree string, items ...map[string]any) (string, error) {
+	x.t.Helper()
+	p := filepath.Join(x.t.TempDir(), "batch.json")
+	writeJSON(x.t, p, map[string]any{"workspace": "two", "snapshot": snapshot, "model": "test-model", "fingerprints": fps, "annotations": items})
+	var out bytes.Buffer
+	err := run(context.Background(), []string{"explain", "add", p, "--to", worktree, "--db", x.db}, &out)
+	return out.String(), err
+}
+
+func (x *explainWorld) mustAdd(fps map[string]string, worktree string, items ...map[string]any) {
+	x.t.Helper()
+	if out, err := x.add(fps, "snapshot-s1", worktree, items...); err != nil {
+		x.t.Fatalf("add: %v\n%s", err, out)
+	}
+}
+
+func summaryOf(about string) map[string]any {
+	return map[string]any{"kind": "summary", "about": about, "title": about, "summary": "Does " + about + "."}
+}
+
+func allFingerprints(td *explain.Todo) map[string]string {
+	out := map[string]string{}
+	for _, b := range td.Batches {
+		for k, v := range b.Fingerprints {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+var shopModules = []string{sBilling, sOrders, sTest, sCtrl, sLive}
+
+// Step 2: todo lists every module; after add into one repo's worktree,
+// todo --from both worktrees lists only the other repo's.
+func TestExplainTodoAndAddAcrossWorktrees(t *testing.T) {
+	x := newExplainWorld(t)
+	td := x.todo("--kind", "summary")
+	want := append(append([]string{}, shopModules...), eRender, route, handler)
+	sort.Strings(want)
+	var mods []string
+	for _, b := range td.Batches {
+		for _, it := range b.Items {
+			mods = append(mods, it.About)
+		}
+		if b.Commit == "" || b.Snapshot != "snapshot-s1" {
+			t.Errorf("batch %s/%s: commit %q snapshot %q", b.Kind, b.Repo, b.Commit, b.Snapshot)
+		}
+	}
+	sort.Strings(mods)
+	if strings.Join(mods, " ") != strings.Join(want, " ") {
+		t.Fatalf("todo summaries %v, want %v", mods, want)
+	}
+	fps := allFingerprints(td)
+	var items []map[string]any
+	for _, m := range append(append([]string{}, shopModules...), route, handler) {
+		items = append(items, summaryOf(m))
+	}
+	x.mustAdd(fps, x.shop, items...)
+	td = x.todo("--kind", "summary", "--from", x.shop, "--from", x.engine)
+	if got := abouts(td); strings.Join(got, " ") != eRender {
+		t.Fatalf("after add into shop: todo lists %v, want only %s", got, eRender)
+	}
+	// Without --from the worktree's unmerged files don't count.
+	if got := abouts(x.todo("--kind", "summary")); len(got) != len(want) {
+		t.Errorf("without --from: %v", got)
+	}
+}
+
+// Step 2: changing one function lists only its module and its area.
+func TestExplainTodoAfterOneFunctionChanges(t *testing.T) {
+	x := newExplainWorld(t)
+	fps := allFingerprints(x.todo())
+	var shopItems []map[string]any
+	for _, m := range append(append([]string{}, shopModules...), route, handler) {
+		shopItems = append(shopItems, summaryOf(m))
+	}
+	shopItems = append(shopItems,
+		area("shop", "orders", "ctx:shop:Shop.Orders", "ctx:shop:Shop.Billing"),
+		area("shop", "web", "ctx:shop:ShopWeb.OrderController", "ctx:shop:ShopWeb.OrderLive"),
+		area("shop", "tests", "ctx:shop:Shop.OrdersTest"))
+	x.mustAdd(fps, x.shop, shopItems...)
+	x.mustAdd(fps, x.engine, summaryOf(eRender), area("engine", "render", "ctx:engine:core.render"))
+	if got := abouts(x.todo("--kind", "summary,area", "--from", x.shop, "--from", x.engine)); len(got) != 0 {
+		t.Fatalf("all written, todo lists %v", got)
+	}
+	cli(t, x.db, "import", twoRepoSnapshot(t, "snapshot-s2", "o1-edited"))
+	got := abouts(x.todo("--kind", "summary,area", "--from", x.shop, "--from", x.engine))
+	if strings.Join(got, " ") != "area:shop:orders "+sOrders {
+		t.Fatalf("after Shop.Orders.create changed: todo lists %v, want its module and area", got)
+	}
+}
+
+// Step 2: an add citing an id the map doesn't have is refused, naming it.
+func TestExplainAddRefusesUnresolvedCite(t *testing.T) {
+	x := newExplainWorld(t)
+	item := summaryOf(sOrders)
+	item["cites"] = []string{sOrders + ".create/2", "shop:Shop.Gone.fun/0"}
+	out, err := x.add(nil, "snapshot-s1", x.shop, item)
+	if err == nil || !strings.Contains(out, "refused summary:"+sOrders) || !strings.Contains(out, "shop:Shop.Gone.fun/0") {
+		t.Fatalf("want a refusal naming the cite, got %v\n%s", err, out)
+	}
+	if files, _ := filepath.Glob(filepath.Join(x.shop, ".cartographer/annotations/generated/*.json")); len(files) != 0 {
+		t.Fatalf("a refused item was written: %v", files)
+	}
+	// One that belongs in another repo is refused too.
+	if out, err := x.add(nil, "snapshot-s1", x.engine, summaryOf(sOrders)); err == nil || !strings.Contains(out, "belongs in shop") {
+		t.Fatalf("wrong worktree: %v\n%s", err, out)
+	}
+}
+
+// Step 2: an add after a rebuild stamps the batch's fingerprints, not the
+// new snapshot's, so the item reads stale against the new map.
+func TestExplainAddStampsTheBatchsFingerprints(t *testing.T) {
+	x := newExplainWorld(t)
+	fps := allFingerprints(x.todo("--kind", "summary"))
+	cli(t, x.db, "import", twoRepoSnapshot(t, "snapshot-s2", "o1-edited"))
+	x.mustAdd(fps, x.shop, summaryOf(sOrders))
+	raw, err := os.ReadFile(filepath.Join(x.shop, ".cartographer/annotations/generated", explain.FileName("summary:"+sOrders)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Annotations []struct {
+			Generated struct {
+				By, Model, Snapshot string
+				Fingerprints        map[string]string
+			}
+		}
+	}
+	json.Unmarshal(raw, &doc)
+	g := doc.Annotations[0].Generated
+	if g.Snapshot != "snapshot-s1" || g.Fingerprints[sOrders] != fps[sOrders] || g.By != "cartographer:explain" || g.Model != "test-model" {
+		t.Fatalf("stamp %+v, want the batch's (%s)", g, fps[sOrders])
+	}
+	out := cli(t, x.db, "explain", "list", "two", "--from", x.shop)
+	if !strings.Contains(out, "generated · stale") || !strings.Contains(out, "changed: "+sOrders) {
+		t.Fatalf("list after the rebuild:\n%s", out)
+	}
+}
+
+func area(repo, slug string, members ...string) map[string]any {
+	return map[string]any{"kind": "area", "about": "area:" + repo + ":" + slug, "title": slug, "summary": "The " + slug + " area.", "members": members}
+}
+
+// Step 3: an area set leaving a context out, or holding one twice, is
+// refused; a set covering every context once is stored.
+func TestExplainAreaSetCoversEachContextOnce(t *testing.T) {
+	x := newExplainWorld(t)
+	out, err := x.add(nil, "snapshot-s1", x.shop,
+		area("shop", "orders", "ctx:shop:Shop.Orders", "ctx:shop:Shop.Billing"),
+		area("shop", "web", "ctx:shop:ShopWeb.OrderController"))
+	if err == nil || !strings.Contains(out, "in no area: ctx:shop:Shop.OrdersTest, ctx:shop:ShopWeb.OrderLive") {
+		t.Fatalf("a context left out: %v\n%s", err, out)
+	}
+	out, err = x.add(nil, "snapshot-s1", x.shop,
+		area("shop", "orders", "ctx:shop:Shop.Orders", "ctx:shop:Shop.Billing"),
+		area("shop", "web", "ctx:shop:ShopWeb.OrderController", "ctx:shop:ShopWeb.OrderLive", "ctx:shop:Shop.Orders"),
+		area("shop", "tests", "ctx:shop:Shop.OrdersTest"))
+	if err == nil || !strings.Contains(out, "in two areas: ctx:shop:Shop.Orders") {
+		t.Fatalf("a context twice: %v\n%s", err, out)
+	}
+	x.mustAdd(nil, x.shop,
+		area("shop", "orders", "ctx:shop:Shop.Orders", "ctx:shop:Shop.Billing"),
+		area("shop", "web", "ctx:shop:ShopWeb.OrderController", "ctx:shop:ShopWeb.OrderLive"),
+		area("shop", "tests", "ctx:shop:Shop.OrdersTest"))
+	td := x.todo("--kind", "area", "--from", x.shop)
+	for _, c := range td.ContextsInNoArea {
+		if strings.HasPrefix(c, "ctx:shop:") {
+			t.Errorf("%s in no area", c)
+		}
+	}
+	if got := abouts(td); strings.Join(got, " ") != "area:engine:*" {
+		t.Errorf("todo areas %v, want only engine's", got)
+	}
+	// A refresh of one area keeps the set whole with the others on disk.
+	x.mustAdd(nil, x.shop, area("shop", "tests", "ctx:shop:Shop.OrdersTest"))
+}
+
+func tour(about string, steps ...[]string) map[string]any {
+	var ss []map[string]any
+	for i, c := range steps {
+		ss = append(ss, map[string]any{"id": "s" + itoa(i+1), "title": "Step", "body": "What happens.", "cites": c})
+	}
+	return map[string]any{"kind": "tour", "about": about, "title": "A tour", "summary": "How it goes.", "steps": ss}
+}
+
+// Step 5: each step of a tour after the first is reached by a call from an
+// earlier step; a step swapped in from elsewhere is refused.
+func TestExplainTourFollowsTheCallGraph(t *testing.T) {
+	x := newExplainWorld(t)
+	good := tour(route, []string{route}, []string{sCtrl + ".create/2"}, []string{sOrders + ".create/2"}, []string{sBilling + ".charge/2"})
+	x.mustAdd(nil, x.shop, good)
+	bad := tour(handler, []string{handler}, []string{sOrders + ".create/2"}, []string{sCtrl + ".create/2"})
+	out, err := x.add(nil, "snapshot-s1", x.shop, bad)
+	if err == nil || !strings.Contains(out, "step 3 (shop:ShopWeb.OrderController.create/2) is not reached") {
+		t.Fatalf("a swapped step: %v\n%s", err, out)
+	}
+	raw, _ := os.ReadFile(filepath.Join(x.shop, ".cartographer/annotations/generated", explain.FileName("tour:"+route)))
+	if !strings.Contains(string(raw), `"kind": "journey"`) || !strings.Contains(string(raw), `"draft": true`) {
+		t.Errorf("a tour is stored as a draft journey:\n%s", raw)
+	}
+}
+
+// Step 5: a Rust repo with no routes or handlers still gets entry points
+// (named, non-test functions no in-repo code calls; no impl methods or
+// anonymous functions) and a tour.
+func TestExplainRustRepoGetsEntryPointsAndATour(t *testing.T) {
+	x := newExplainWorld(t)
+	td := x.todo("--kind", "tour")
+	var engine *explain.Item
+	for _, b := range td.Batches {
+		for i := range b.Items {
+			if b.Repo == "engine" {
+				engine = &b.Items[i]
+			}
+		}
+	}
+	if engine == nil {
+		t.Fatalf("no tour item for engine: %+v", td.Batches)
+	}
+	raw, _ := json.Marshal(engine.Facts["entry_points"])
+	if s := string(raw); !strings.Contains(s, eRender+".main/0") || strings.Contains(s, "impl Display") || strings.Contains(s, "anonymous@") || !strings.Contains(s, eRender+".draw/1") {
+		t.Fatalf("engine entry points: %s", s)
+	}
+	x.mustAdd(nil, x.engine, tour(eRender+".main/0", []string{eRender + ".main/0"}, []string{eRender + ".draw/1"}))
+	cli(t, x.db, "explain", "list", "two", "--from", x.engine)
+	if got := abouts(x.todo("--kind", "tour", "--from", x.engine)); strings.Join(got, " ") != "shop" {
+		t.Errorf("after the engine tour, todo tours %v, want shop's only", got)
+	}
+}
+
+func domain(flows ...map[string]any) map[string]any {
+	return map[string]any{"kind": "domain", "about": "domain:shop:orders", "title": "Orders", "summary": "Taking and charging orders.", "steps": flows}
+}
+
+func flow(title string, steps ...map[string]any) map[string]any {
+	return map[string]any{"id": strings.ToLower(strings.ReplaceAll(title, " ", "-")), "title": title, "steps": steps}
+}
+
+func step(title string, cites ...string) map[string]any {
+	return map[string]any{"id": strings.ToLower(strings.ReplaceAll(title, " ", "-")), "title": title, "cites": cites}
+}
+
+// Step 6: the business view refuses a step with no cite and a flow with
+// no steps, and stores a domain whose steps cite code.
+func TestExplainDomainNeedsStepsAndCites(t *testing.T) {
+	x := newExplainWorld(t)
+	out, err := x.add(nil, "snapshot-s1", x.shop, domain(flow("Customer places an order", step("Fills the order form", route), step("Is told the total"))))
+	if err == nil || !strings.Contains(out, `step "Is told the total" of flow "Customer places an order" cites no code`) {
+		t.Fatalf("a step with no cite: %v\n%s", err, out)
+	}
+	out, err = x.add(nil, "snapshot-s1", x.shop, domain(flow("Customer pays")))
+	if err == nil || !strings.Contains(out, `flow "Customer pays" has no steps`) {
+		t.Fatalf("a flow with no steps: %v\n%s", err, out)
+	}
+	x.mustAdd(nil, x.shop, domain(flow("Customer places an order", step("Fills the order form", route, handler), step("Is charged", sBilling+".charge/2"))))
+	if got := abouts(x.todo("--kind", "domain", "--from", x.shop)); len(got) != 0 {
+		t.Errorf("todo domains %v after one was written", got)
+	}
+}

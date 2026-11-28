@@ -875,6 +875,9 @@ func (q *Q) Context(ctx context.Context, ref string) (*output.Doc, error) {
 	if err != nil {
 		return nil, err
 	}
+	if e.Kind == "area" {
+		return q.Area(ctx, e)
+	}
 	if e.Kind != "context" {
 		var c string
 		q.S.DB.QueryRowContext(ctx, `SELECT context FROM modules WHERE snapshot_id = ? AND id = ?`, q.Snapshot, e.ID).Scan(&c)
@@ -888,11 +891,41 @@ func (q *Q) Context(ctx context.Context, ref string) (*output.Doc, error) {
 	d := &output.Doc{}
 	q.header(ctx, d)
 	d.H("CTX %s", e.ID)
+	q.contextBody(ctx, d, e.ID)
+	return d, nil
+}
+
+// Area lists an area's summary and its member contexts, each as Context
+// lists one.
+func (q *Q) Area(ctx context.Context, e *Entity) (*output.Doc, error) {
+	a, err := q.ExplanationOf(ctx, e.ID)
+	if err != nil {
+		return nil, err
+	}
+	d := &output.Doc{}
+	q.header(ctx, d)
+	d.H("AREA %s  %q", e.ID, e.Label)
+	if a == nil {
+		return d, nil
+	}
+	d.L("%s", SummaryLine("summary", a))
+	for _, m := range a.Members {
+		d.L("CTX %s", m)
+		q.contextBody(ctx, d, m)
+	}
+	return d, nil
+}
+
+// contextBody lists a context's modules, the tables its code mentions and
+// docs.
+func (q *Q) contextBody(ctx context.Context, d *output.Doc, id string) {
+	e := &Entity{ID: id}
 	rows, err := q.S.DB.QueryContext(ctx, `
 	  SELECT m.id, m.file, m.repo, (SELECT count(*) FROM functions f WHERE f.snapshot_id = m.snapshot_id AND f.module = m.id)
 	    FROM modules m WHERE m.snapshot_id = ? AND m.context = ? ORDER BY m.id`, q.Snapshot, e.ID)
 	if err != nil {
-		return nil, err
+		d.L("modules unavailable: %v", err)
+		return
 	}
 	var modIDs []string
 	for rows.Next() {
@@ -924,7 +957,6 @@ func (q *Q) Context(ctx context.Context, ref string) (*output.Doc, error) {
 	for _, id := range modIDs {
 		q.docsAbout(ctx, d, id)
 	}
-	return d, nil
 }
 
 // Status summarises the snapshot and its coverage.

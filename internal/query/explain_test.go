@@ -49,3 +49,16 @@ func TestFindSummaryWordReturnsModule(t *testing.T) {
 		t.Errorf("the explanation is its own hit:\n%s", out)
 	}
 }
+
+func genArea(slug, summary string, members ...string) bundle.Annotation {
+	id := "area:shop-app:" + slug
+	return bundle.Annotation{Kind: "area", ID: id, About: id, Title: slug, Summary: summary, Members: members,
+		Generated: &bundle.Generated{By: "cartographer:explain", At: "2026-12-01", Snapshot: "s0", Fingerprints: map[string]string{}}}
+}
+
+// Step 3: map_context takes an area id and lists its member contexts.
+func TestContextAcceptsAreaID(t *testing.T) {
+	q := newQWith(t, genArea("selling", "Orders and billing.", "ctx:shop-app:Shop.Orders", "ctx:shop-app:Shop.Billing"))
+	out := render(t)(q.Context(context.Background(), "area:shop-app:selling"))
+	has(t, out, `AREA area:shop-app:selling  "selling"`, "summary: Orders and billing.", "CTX ctx:shop-app:Shop.Orders", "MOD shop-app:Shop.Billing")
+}
