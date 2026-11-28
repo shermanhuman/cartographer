@@ -183,14 +183,18 @@ func (q *Q) Resolve(ctx context.Context, ref string) (*Entity, error) {
 			}
 		}
 	}
-	// Label matches: functions by Module.name[/arity] suffix, routes by
+	// Label matches: functions by Module.name[/arity] suffix, or by the same
+	// suffix of the id ending at the arity (the id holds a Go method's
+	// receiver type, Server.Handle; a folder on its path never matches),
+	// routes by
 	// "METHOD /path" or path, modules by name suffix, tables by name,
 	// contexts by name.
 	rows, err := q.S.DB.QueryContext(ctx, `
 	  SELECT f.id, 'function', coalesce(m.name || '.', '') || f.name || '/' || f.arity AS label, f.repo, f.file, f.line
 	    FROM functions f LEFT JOIN modules m ON m.snapshot_id = f.snapshot_id AND m.id = f.module
 	   WHERE f.snapshot_id = ?1
-	     AND (label = ?2 OR label GLOB '*.' || ?3 OR label GLOB ?3 || '/*' OR label GLOB '*.' || ?3 || '/*')
+	     AND (label = ?2 OR label GLOB '*.' || ?3 OR label GLOB ?3 || '/*' OR label GLOB '*.' || ?3 || '/*'
+	          OR f.id GLOB '*[.:/]' || ?3 OR f.id GLOB '*[.:/]' || ?3 || '/' || f.arity)
 	  UNION ALL SELECT id, 'route', `+routeLabel+`, repo, file, line FROM routes
 	   WHERE snapshot_id = ?1 AND (`+routeLabel+` = ?2 OR path = ?2)
 	  UNION ALL SELECT id, 'module', name, repo, file, line FROM modules

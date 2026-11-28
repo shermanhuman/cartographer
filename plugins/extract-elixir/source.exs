@@ -1575,6 +1575,8 @@ defmodule Cartographer.ElixirSource do
       name: str(fun),
       arity: arity,
       line: line(meta),
+      # Read with the line to tell apart calls on one line (ElixirHTTP).
+      column: Keyword.get(meta, :column),
       kind: kind,
       imports: env.imports,
       uses: Map.get(env, :uses, []),

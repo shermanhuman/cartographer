@@ -50,7 +50,8 @@ type Settings struct {
 	// Docs are the Markdown patterns to include (as workspace.Repo.Docs):
 	// omitted or [] means every tracked *.md, false means none.
 	Docs Docs `toml:"docs"`
-	// SourceRoots are passed to the Elixir and JavaScript extractors.
+	// SourceRoots are passed to the Elixir and JavaScript extractors alike:
+	// setting it for one replaces both defaults (lib, assets/js).
 	SourceRoots []string `toml:"source_roots"`
 	// Images are the container image names (last path segment, no tag) this
 	// repo builds, for linking deployments to it.

@@ -40,6 +40,17 @@ func TestEmbedTool(t *testing.T) {
 	if isErr || !strings.HasPrefix(mm, "```mermaid\ngraph LR") || !strings.Contains(mm, "+1 more") {
 		t.Errorf("mermaid (%v):\n%s", isErr, mm)
 	}
+	// Markdown takes max and depth too (FI-P2): two nodes leave one out, and
+	// depth 2 reaches the caller's callers.
+	md, isErr = call(t, cs, "map_embed", map[string]any{"ref": "Shop.Orders.total/1", "max": 2})
+	if isErr || !strings.Contains(md, "+1 more") {
+		t.Errorf("markdown max 2 (%v):\n%s", isErr, md)
+	}
+	md, _ = call(t, cs, "map_embed", map[string]any{"ref": "Shop.Orders.total/1"})
+	md2, isErr := call(t, cs, "map_embed", map[string]any{"ref": "Shop.Orders.total/1", "depth": 2})
+	if isErr || strings.Contains(md, "Worker.Nightly.run") || !strings.Contains(md2, "Worker.Nightly.run") {
+		t.Errorf("markdown depth 2 (%v):\n%s", isErr, md2)
+	}
 	if out, isErr := call(t, cs, "map_embed", map[string]any{"ref": "x", "kind": "svg"}); !isErr {
 		t.Errorf("bad kind accepted: %s", out)
 	}

@@ -122,7 +122,7 @@ func New(o Options) http.Handler {
 		return pathView(r.Context(), q, r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 	}))
 	mux.HandleFunc("GET /api/embed", a.text(func(r *http.Request, q *query.Q) (string, error) {
-		return render.Embed(r.Context(), q, r.URL.Query().Get("id"))
+		return render.Embed(r.Context(), q, r.URL.Query().Get("id"), 0, 0)
 	}))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown API endpoint "+r.URL.Path)

@@ -1,6 +1,7 @@
 package scip
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	scipb "github.com/scip-code/scip/bindings/go/scip"
 
@@ -597,16 +599,11 @@ func implTraitSpan(src []byte, head, open int) (start, end int, ok bool) {
 				i++
 				continue
 			}
-			for n := 0; j < open; j++ {
-				if src[j] == '[' {
-					n++
-				} else if src[j] == ']' {
-					if n--; n == 0 {
-						break
-					}
-				}
+			k := skipAttr(src, j, open)
+			if k < 0 {
+				return 0, 0, false
 			}
-			i = j + 1
+			i = k
 		case b == '<' || b == '(' || b == '[':
 			depth++
 			i++
@@ -787,7 +784,7 @@ func (c *conv) rustSyntax() {
 				if src[j] == '!' {
 					j++
 				}
-				if k := matchClose(src, j, '[', ']'); k > 0 {
+				if k := skipAttr(src, j, len(src)); k > 0 {
 					i = k
 					// Code a #[cfg] turns off has no global occurrences
 					// but macro paths (rust-analyzer still resolves locals
@@ -955,6 +952,53 @@ func closer(b byte) byte {
 		return ']'
 	}
 	return '}'
+}
+
+// skipAttr returns the index after the ] that closes the attribute whose
+// [ is at src[j], or -1 when none does before end. Brackets inside strings,
+// raw strings (r, br, cr) and char literals don't count: #[doc = r#"]"#]
+// is one attribute. A comment inside an attribute isn't read as one.
+func skipAttr(src []byte, j, end int) int {
+	for n := 0; j < end; {
+		switch c := src[j]; {
+		case c == '"':
+			j = skipString(src, j)
+			continue
+		case (c == 'r' || c == 'b' || c == 'c') && (j == 0 || !isIdent(src[j-1])):
+			k := j
+			if (src[k] == 'b' || src[k] == 'c') && k+1 < end && src[k+1] == 'r' {
+				k++
+			}
+			if src[k] == 'r' {
+				h := k + 1
+				for k = h; k < end && src[k] == '#'; k++ {
+				}
+				if k < end && src[k] == '"' {
+					e := bytes.Index(src[k+1:end], []byte("\""+strings.Repeat("#", k-h)))
+					if e < 0 {
+						return -1
+					}
+					j = k + 1 + e + 1 + (k - h)
+					continue
+				}
+			}
+		case c == '\'':
+			if j+2 < end && src[j+1] == '\\' {
+				for j += 2; j < end && src[j] != '\'' && src[j] != '\n'; j++ {
+				}
+			} else if _, size := utf8.DecodeRune(src[j+1 : end]); j+1+size < end && src[j+1+size] == '\'' {
+				j += size + 1 // a char literal, 'x' or 'é'; else a lifetime
+			}
+		case c == '[':
+			n++
+		case c == ']':
+			if n--; n == 0 {
+				return j + 1
+			}
+		}
+		j++
+	}
+	return -1
 }
 
 func skipString(src []byte, i int) int {
