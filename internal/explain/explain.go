@@ -32,11 +32,12 @@ const By = "cartographer:explain"
 
 // Kinds an agent writes. A tour is stored as a journey with draft set.
 const (
-	KindSummary = "summary"
-	KindArea    = "area"
-	KindTour    = "tour"
-	KindDomain  = "domain"
-	kindJourney = "journey"
+	KindSummary  = "summary"
+	KindArea     = "area"
+	KindTour     = "tour"
+	KindDomain   = "domain"
+	KindOverview = "overview"
+	kindJourney  = "journey"
 )
 
 // GeneratedPath is a repo's generated explanations folder.
@@ -89,30 +90,42 @@ func Identify(ctx context.Context, q *query.Q, dir, repo string) (Worktree, erro
 	return Worktree{}, fmt.Errorf("%s (%s) is not one of the map's repos", dir, slug)
 }
 
+// Skip is a worktree explanation file that doesn't parse, left out (as
+// the build leaves it out) and reported.
+type Skip struct {
+	File   string `json:"file"`
+	Reason string `json:"reason"`
+}
+
 // ReadWorktree reads the generated explanations in a worktree; a file that
-// doesn't parse is skipped, as the build skips it.
-func ReadWorktree(w Worktree) ([]bundle.Annotation, error) {
+// doesn't parse is skipped, as the build skips it, and returned as a Skip.
+func ReadWorktree(w Worktree) ([]bundle.Annotation, []Skip, error) {
 	files, err := filepath.Glob(filepath.Join(w.Dir, filepath.FromSlash(GeneratedPath), "*.json"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sort.Strings(files)
 	var out []bundle.Annotation
+	var skips []Skip
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if a, err := bundle.ParseGenerated(raw); err == nil {
-			out = append(out, a)
+		a, err := bundle.ParseGenerated(raw)
+		if err != nil {
+			skips = append(skips, Skip{f, err.Error()})
+			continue
 		}
+		out = append(out, a)
 	}
-	return out, nil
+	return out, skips, nil
 }
 
 // ID is the id an explanation of kind about gets, so a refresh of the
 // same subject overwrites its file: an area or domain is named by its own
-// id, a summary "summary:<about>", a tour "tour:<about>".
+// id, a summary "summary:<about>", a tour "tour:<about>". The project's
+// overview is OverviewID.
 func ID(kind, about string) string {
 	switch kind {
 	case KindArea, KindDomain:
@@ -120,8 +133,12 @@ func ID(kind, about string) string {
 	case KindTour, kindJourney:
 		return "tour:" + about
 	}
+
 	return kind + ":" + about
 }
+
+// OverviewID is the id of a project's overview, kept in its anchor repo.
+func OverviewID(anchor string) string { return store.OverviewPrefix + anchor }
 
 var unsafeChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
@@ -140,12 +157,14 @@ func FileName(id string) string {
 	return safe + ".json"
 }
 
-// state is what exists: the snapshot's explanations, replaced by those in
-// the worktrees (which are newer: written, not yet merged or released).
+// state is what exists: the snapshot's explanations, with the folder of
+// each worktree replacing the snapshot's for that repo (the worktree is the
+// proposed state: a file deleted there is gone, one added there counts).
 type state struct {
 	q      *query.Q
 	items  map[string]bundle.Annotation // id -> item
 	where  map[string]string            // id -> "snapshot" or a worktree dir
+	skips  []Skip
 	prints *store.Prints
 }
 
@@ -155,15 +174,23 @@ func load(ctx context.Context, q *query.Q, worktrees []Worktree) (*state, error)
 	if err != nil {
 		return nil, err
 	}
+	replaced := map[string]bool{}
+	for _, w := range worktrees {
+		replaced[w.Repo] = true
+	}
 	for _, e := range snap {
+		if replaced[store.RepoOfID(e.ID)] {
+			continue
+		}
 		st.items[e.ID] = e.Annotation
 		st.where[e.ID] = "snapshot"
 	}
 	for _, w := range worktrees {
-		anns, err := ReadWorktree(w)
+		anns, skips, err := ReadWorktree(w)
 		if err != nil {
 			return nil, err
 		}
+		st.skips = append(st.skips, skips...)
 		for _, a := range anns {
 			st.items[a.ID] = a
 			st.where[a.ID] = w.Dir
@@ -203,17 +230,17 @@ type Row struct {
 }
 
 // List lists every explanation the snapshot and the worktrees hold, with
-// its status against the snapshot.
-func List(ctx context.Context, q *query.Q, worktrees []Worktree) ([]Row, error) {
+// its status against the snapshot, and the worktree files it skipped.
+func List(ctx context.Context, q *query.Q, worktrees []Worktree) ([]Row, []Skip, error) {
 	st, err := load(ctx, q, worktrees)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []Row
 	for _, a := range st.list() {
 		s, err := st.status(ctx, a)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		kind := a.Kind
 		if kind == kindJourney && a.Draft {
@@ -221,7 +248,24 @@ func List(ctx context.Context, q *query.Q, worktrees []Worktree) ([]Row, error) 
 		}
 		out = append(out, Row{ID: a.ID, Kind: kind, About: a.About, Title: a.Title, Status: s.Status, Reasons: s.Reasons, Where: st.where[a.ID]})
 	}
-	return out, nil
+	return out, st.skips, nil
+}
+
+// Remove deletes the explanations ids from the worktree (a gone item's
+// file, so the merge retires it). An id with no file there is an error.
+func Remove(w Worktree, ids []string) ([]string, error) {
+	var removed []string
+	for _, id := range ids {
+		p := filepath.Join(w.Dir, filepath.FromSlash(GeneratedPath), FileName(id))
+		if err := os.Remove(p); err != nil {
+			if os.IsNotExist(err) {
+				return removed, fmt.Errorf("explain remove: %s has no file for %s (%s)", w.Dir, id, FileName(id))
+			}
+			return removed, err
+		}
+		removed = append(removed, p)
+	}
+	return removed, nil
 }
 
 // writeItem writes one explanation to its file in the worktree, through a

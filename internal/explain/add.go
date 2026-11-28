@@ -79,8 +79,9 @@ type Refusal struct {
 
 // AddOptions are add's inputs beyond the file.
 type AddOptions struct {
-	Model string    // generated.model when the file doesn't say
-	Now   time.Time // generated.at (UTC date); zero is now
+	Anchor string    // the repo the project's overview lives in ("" uses the first)
+	Model  string    // generated.model when the file doesn't say
+	Now    time.Time // generated.at (UTC date); zero is now
 }
 
 var slug = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
@@ -103,6 +104,15 @@ func Add(ctx context.Context, q *query.Q, in *Input, w Worktree, o AddOptions) (
 		return nil, err
 	}
 	res := &Result{Stored: []Stored{}, Refused: []Refusal{}}
+	ws, err := q.S.Workspace(ctx, q.Snapshot)
+	if err != nil {
+		return nil, err
+	}
+	if o.Anchor == "" {
+		if repos, err := q.S.Repos(ctx, q.Snapshot); err == nil && len(repos) > 0 {
+			o.Anchor = repos[0].Name
+		}
+	}
 	refuse := func(id, format string, args ...any) {
 		res.Refused = append(res.Refused, Refusal{id, fmt.Sprintf(format, args...)})
 	}
@@ -126,22 +136,36 @@ func Add(ctx context.Context, q *query.Q, in *Input, w Worktree, o AddOptions) (
 			name = fmt.Sprintf("#%d (%s %s)", i+1, a.Kind, a.About)
 		}
 		switch a.Kind {
-		case KindSummary, KindArea, KindTour, KindDomain:
+		case KindSummary, KindArea, KindTour, KindDomain, KindOverview:
 		default:
-			refuse(name, "kind %q: want summary, area, tour or domain", a.Kind)
+			refuse(name, "kind %q: want summary, area, tour, domain or overview", a.Kind)
 			continue
 		}
 		if a.About == "" {
-			refuse(name, "no about: name the one entity, area or domain it explains")
+			refuse(name, "no about: name the one entity, area, domain or project it explains")
+			continue
+		}
+		if empty := emptyCites(*a); empty != "" {
+			refuse(name, "%s", empty)
 			continue
 		}
 		id := ID(a.Kind, a.About)
+		if a.Kind == KindOverview {
+			if a.About != store.ProjectPrefix+ws {
+				refuse(name, "an overview's about is %s%s, got %q", store.ProjectPrefix, ws, a.About)
+				continue
+			}
+			id = OverviewID(o.Anchor)
+		}
 		if a.ID != "" && a.ID != id {
 			refuse(name, "id %q: a %s about %s has id %q", a.ID, a.Kind, a.About, id)
 			continue
 		}
 		a.ID = id
 		c.repo = q.RepoOf(ctx, a.About)
+		if a.Kind == KindOverview {
+			c.repo = o.Anchor
+		}
 		if a.Kind == KindArea || a.Kind == KindDomain {
 			prefix := map[string]string{KindArea: store.AreaPrefix, KindDomain: store.DomainPrefix}[a.Kind]
 			parts := strings.SplitN(strings.TrimPrefix(a.About, prefix), ":", 2)
@@ -166,48 +190,57 @@ func Add(ctx context.Context, q *query.Q, in *Input, w Worktree, o AddOptions) (
 		cands = append(cands, c)
 	}
 
-	// Areas: the new ones join the existing set for the checks below.
-	areas := store.AreasOf(st.list())
-	for _, c := range cands {
-		if c.a.Kind == KindArea {
-			areas[c.a.About] = c.a.Members
-		}
-	}
-	prints := &store.Prints{Q: q.S.DB, Snapshot: q.Snapshot, Areas: areas}
-	areaOK, err := checkAreas(ctx, q, st, cands, w.Repo)
-	if err != nil {
-		return nil, err
-	}
-
+	// Check every candidate against the map, with the new areas joining
+	// the existing set; then check the area set the survivors would leave.
+	// A refused area set leaves the existing areas, so the others are
+	// checked again against those (A1-2: what is checked is what is kept).
+	refusedAreas := map[string]bool{}
 	var keep []candidate
-	for _, c := range cands {
-		a := c.a
-		if reason, ok := areaOK[a.ID]; ok && reason != "" {
-			refuse(a.ID, "%s", reason)
-			continue
+	var stamps map[string]map[string]string
+	for {
+		areas := store.AreasOf(st.list())
+		for _, c := range cands {
+			if c.a.Kind == KindArea && !refusedAreas[c.a.ID] {
+				areas[c.a.About] = c.a.Members
+			}
 		}
-		var missing []string
-		for _, id := range a.AllCites() {
-			ok, err := prints.Known(ctx, id)
+		prints := &store.Prints{Q: q.S.DB, Snapshot: q.Snapshot, Areas: areas}
+		var refusals []Refusal
+		keep, stamps = nil, map[string]map[string]string{}
+		for _, c := range cands {
+			a := c.a
+			if refusedAreas[a.ID] {
+				continue
+			}
+			reason, stamp, err := checkItem(ctx, q, prints, in, a)
 			if err != nil {
 				return nil, err
 			}
-			if !ok {
-				missing = append(missing, id)
+			if reason != "" {
+				refusals = append(refusals, Refusal{a.ID, reason})
+				continue
+			}
+			keep = append(keep, c)
+			stamps[a.ID] = stamp
+		}
+		areaOK, err := checkAreas(ctx, q, st, keep, w.Repo)
+		if err != nil {
+			return nil, err
+		}
+		again := false
+		for id, reason := range areaOK {
+			if reason != "" {
+				refusedAreas[id] = true
+				res.Refused = append(res.Refused, Refusal{id, reason})
+				again = true
 			}
 		}
-		if len(missing) > 0 {
-			refuse(a.ID, "cites what the map doesn't have: %s", strings.Join(missing, ", "))
-			continue
+		if !again {
+			res.Refused = append(res.Refused, refusals...)
+			break
 		}
-		if reason, err := checkKind(ctx, q, a); err != nil {
-			return nil, err
-		} else if reason != "" {
-			refuse(a.ID, "%s", reason)
-			continue
-		}
-		keep = append(keep, c)
 	}
+	sort.Slice(res.Refused, func(i, j int) bool { return res.Refused[i].ID < res.Refused[j].ID })
 
 	now := o.Now
 	if now.IsZero() {
@@ -219,13 +252,7 @@ func Add(ctx context.Context, q *query.Q, in *Input, w Worktree, o AddOptions) (
 	}
 	for _, c := range keep {
 		a := c.a
-		stamps := map[string]string{}
-		for _, id := range a.AllCites() {
-			if fp, ok := in.Fingerprints[id]; ok {
-				stamps[id] = fp
-			}
-		}
-		gen := bundle.Generated{By: By, Model: model, At: now.UTC().Format("2006-01-02"), Snapshot: in.Snapshot, Fingerprints: stamps}
+		gen := bundle.Generated{By: By, Model: model, At: now.UTC().Format("2006-01-02"), Snapshot: in.Snapshot, Fingerprints: stamps[a.ID]}
 		c.raw["id"] = a.ID
 		c.raw["kind"] = a.Kind
 		if a.Kind == KindTour {
@@ -240,6 +267,84 @@ func Add(ctx context.Context, q *query.Q, in *Input, w Worktree, o AddOptions) (
 		res.Stored = append(res.Stored, Stored{ID: a.ID, Kind: a.Kind, File: p})
 	}
 	return res, nil
+}
+
+// checkItem checks one explanation against the map and returns its
+// stamps: every id it names must resolve, and each gets the fingerprint
+// the batch carries, or, when the batch was cut from the snapshot add
+// checks against, that snapshot's (the same code). An id with neither is
+// refused and named: stamping it from a later map would mark prose fresh
+// against code it wasn't written from (D24). An area's own id isn't
+// stamped (its fingerprint follows its membership); its members are.
+func checkItem(ctx context.Context, q *query.Q, prints *store.Prints, in *Input, a bundle.Annotation) (string, map[string]string, error) {
+	var missing, unstamped []string
+	stamps := map[string]string{}
+	for _, id := range a.AllCites() {
+		fp, ok, err := prints.Get(ctx, id)
+		if err != nil {
+			return "", nil, err
+		}
+		if !ok {
+			missing = append(missing, id)
+			continue
+		}
+		if a.Kind == KindArea && id == a.About {
+			continue
+		}
+		switch batch, has := in.Fingerprints[id]; {
+		case has:
+			stamps[id] = batch
+		case in.Snapshot == q.Snapshot:
+			stamps[id] = fp
+		default:
+			unstamped = append(unstamped, id)
+		}
+	}
+	if len(missing) > 0 {
+		return "cites what the map doesn't have: " + strings.Join(missing, ", "), nil, nil
+	}
+	if len(unstamped) > 0 {
+		return fmt.Sprintf("no fingerprint for %s: the batch (%s) doesn't carry it and the map is now %s; run explain todo again and rewrite from the new batch",
+			strings.Join(unstamped, ", "), orNone(in.Snapshot), q.Snapshot), nil, nil
+	}
+	reason, err := checkKind(ctx, q, a)
+	return reason, stamps, err
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "no snapshot named"
+	}
+	return s
+}
+
+// emptyCites names an empty id in an explanation's members or cites ("").
+func emptyCites(a bundle.Annotation) string {
+	for _, m := range a.Members {
+		if strings.TrimSpace(m) == "" {
+			return "an empty member id"
+		}
+	}
+	for _, c := range a.Cites {
+		if strings.TrimSpace(c) == "" {
+			return "an empty cite"
+		}
+	}
+	var walk func([]bundle.Step) string
+	walk = func(steps []bundle.Step) string {
+		for _, st := range steps {
+			for _, c := range st.Cites {
+				if strings.TrimSpace(c) == "" {
+					return fmt.Sprintf("step %q has an empty cite", flowName(st))
+				}
+			}
+			if r := walk(st.Steps); r != "" {
+				return r
+			}
+		}
+		return ""
+	}
+	return walk(a.Steps)
 }
 
 // checkAreas checks the repo's area set as it would be after the add: every

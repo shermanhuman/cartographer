@@ -19,7 +19,7 @@ import (
 // explainCmd runs explain todo, add and list.
 func explainCmd(ctx context.Context, w io.Writer, c *common, pos []string) error {
 	if len(pos) == 0 {
-		return errors.New("usage: cartographer explain todo|add|list (see `cartographer explain --help`)")
+		return errors.New("usage: cartographer explain todo|add|list|remove|reach (see `cartographer explain --help`)")
 	}
 	sub, args := pos[0], pos[1:]
 	s, err := openStore(c)
@@ -51,12 +51,15 @@ func explainCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		if sub == "list" {
-			rows, err := explain.List(ctx, q, wts)
+			rows, skips, err := explain.List(ctx, q, wts)
 			if err != nil {
 				return err
 			}
 			if c.format == "json" {
-				return enc.Encode(rows)
+				return enc.Encode(map[string]any{"explanations": rows, "skipped": skips})
+			}
+			for _, sk := range skips {
+				fmt.Fprintf(w, "skipped  %s: %s\n", sk.File, sk.Reason)
 			}
 			for _, r := range rows {
 				fmt.Fprintf(w, "%-8s %-60s %-18s %s\n", r.Kind, r.ID, r.Status, r.Where)
@@ -98,7 +101,8 @@ func explainCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 		if err != nil {
 			return fmt.Errorf("explain add: --to %w", err)
 		}
-		res, err := explain.Add(ctx, q, in, wt, explain.AddOptions{Model: c.model})
+		ws, _ := s.Workspace(ctx, q.Snapshot)
+		res, err := explain.Add(ctx, q, in, wt, explain.AddOptions{Model: c.model, Anchor: anchorOf(ws)})
 		if err != nil {
 			return err
 		}
@@ -121,8 +125,51 @@ func explainCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 			return fmt.Errorf("explain add: %d refused", len(res.Refused))
 		}
 		return nil
+	case "remove":
+		if len(args) == 0 || c.to == "" {
+			return errors.New("usage: cartographer explain remove ID... --to DIR")
+		}
+		q, err := explainQuery(ctx, c, s, "")
+		if err != nil {
+			return err
+		}
+		wt, err := explain.Identify(ctx, q, c.to, c.repo)
+		if err != nil {
+			return fmt.Errorf("explain remove: --to %w", err)
+		}
+		removed, err := explain.Remove(wt, args)
+		for _, p := range removed {
+			fmt.Fprintf(w, "removed %s\n", p)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "commit the removal in %s\n", wt.Dir)
+		return nil
+	case "reach":
+		if len(args) < 1 || len(args) > 2 {
+			return errors.New("usage: cartographer explain reach <entry point id> [project]")
+		}
+		ws := ""
+		if len(args) == 2 {
+			ws = args[1]
+		}
+		q, err := explainQuery(ctx, c, s, ws)
+		if err != nil {
+			return err
+		}
+		reach, err := q.Reach(ctx, args[0], 40)
+		if err != nil {
+			return err
+		}
+		if reach == nil {
+			return fmt.Errorf("explain reach: %s is not a function, route or event handler of the map", args[0])
+		}
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"start": args[0], "snapshot": q.Snapshot, "reach": reach})
 	}
-	return fmt.Errorf("explain: unknown subcommand %q (todo, add, list)", sub)
+	return fmt.Errorf("explain: unknown subcommand %q (todo, add, list, remove, reach)", sub)
 }
 
 // explainQuery picks the snapshot: --snapshot, else workspace's newest

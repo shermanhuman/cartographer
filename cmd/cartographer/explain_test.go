@@ -39,6 +39,12 @@ func itoa(n int) string { return strconv.Itoa(n) }
 // fingerprint createFP, and returns its directory.
 func twoRepoSnapshot(t *testing.T, id, createFP string) string {
 	t.Helper()
+	return twoRepoSnapshotEdit(t, id, createFP, nil)
+}
+
+// twoRepoSnapshotEdit is twoRepoSnapshot with edit applied to the facts.
+func twoRepoSnapshotEdit(t *testing.T, id, createFP string, edit func(shop, engine *facts.Doc)) string {
+	t.Helper()
 	dir := t.TempDir()
 	call := func(from, to string) facts.Call {
 		return facts.Call{From: from, To: to, Kind: "remote", Precision: "precise"}
@@ -76,6 +82,9 @@ func twoRepoSnapshot(t *testing.T, id, createFP string) string {
 			fn(eRender, "anonymous@3:4", 0, "a1", "src/render.rs"),
 		},
 		Calls: []facts.Call{call(eRender+".main/0", eRender+".draw/1")},
+	}
+	if edit != nil {
+		edit(shop, engine)
 	}
 	for name, d := range map[string]*facts.Doc{"shop": shop, "engine": engine} {
 		writeJSON(t, filepath.Join(dir, "facts", name+".json"), d)
@@ -324,6 +333,12 @@ func TestExplainAreaSetCoversEachContextOnce(t *testing.T) {
 	}
 	// A refresh of one area keeps the set whole with the others on disk.
 	x.mustAdd(nil, x.shop, area("shop", "tests", "ctx:shop:Shop.OrdersTest"))
+	// R1-m3: an area is stamped with its members, not its own id (whose
+	// fingerprint follows the membership being written).
+	raw, _ := os.ReadFile(filepath.Join(x.shop, ".cartographer/annotations/generated", explain.FileName("area:shop:tests")))
+	if strings.Contains(string(raw), `"area:shop:tests": "`) || !strings.Contains(string(raw), `"ctx:shop:Shop.OrdersTest": "`) {
+		t.Errorf("area stamps:\n%s", raw)
+	}
 }
 
 func tour(about string, steps ...[]string) map[string]any {
@@ -369,8 +384,11 @@ func TestExplainRustRepoGetsEntryPointsAndATour(t *testing.T) {
 		t.Fatalf("no tour item for engine: %+v", td.Batches)
 	}
 	raw, _ := json.Marshal(engine.Facts["entry_points"])
-	if s := string(raw); !strings.Contains(s, eRender+".main/0") || strings.Contains(s, "impl Display") || strings.Contains(s, "anonymous@") || !strings.Contains(s, eRender+".draw/1") {
+	if s := string(raw); !strings.Contains(s, eRender+".main/0") || strings.Contains(s, "impl Display") || strings.Contains(s, "anonymous@") {
 		t.Fatalf("engine entry points: %s", s)
+	}
+	if out := cli(t, x.db, "explain", "reach", eRender+".main/0", "two"); !strings.Contains(out, `"id": "`+eRender+`.draw/1"`) {
+		t.Fatalf("reach from main:\n%s", out)
 	}
 	x.mustAdd(nil, x.engine, tour(eRender+".main/0", []string{eRender + ".main/0"}, []string{eRender + ".draw/1"}))
 	cli(t, x.db, "explain", "list", "two", "--from", x.engine)
@@ -413,7 +431,12 @@ func TestExplainDomainNeedsStepsAndCites(t *testing.T) {
 // as a build copies them (annotations/<repo>/generated/), and imports it.
 func (x *explainWorld) snapshotWith(id string) {
 	x.t.Helper()
-	dir := twoRepoSnapshot(x.t, id, "o1")
+	x.snapshotWithEdit(id, "o1", nil)
+}
+
+func (x *explainWorld) snapshotWithEdit(id, createFP string, edit func(shop, engine *facts.Doc)) {
+	x.t.Helper()
+	dir := twoRepoSnapshotEdit(x.t, id, createFP, edit)
 	for repo, wt := range map[string]string{"shop": x.shop, "engine": x.engine} {
 		files, _ := filepath.Glob(filepath.Join(wt, ".cartographer/annotations/generated/*.json"))
 		for _, f := range files {
@@ -432,7 +455,7 @@ func (x *explainWorld) snapshotWith(id string) {
 func TestExplainStatusCoverage(t *testing.T) {
 	x := newExplainWorld(t)
 	fps := allFingerprints(x.todo())
-	x.mustAdd(fps, x.shop, summaryOf(sOrders), summaryOf(route),
+	x.mustAdd(fps, x.shop, summaryOf(sOrders), summaryOf(route), summaryOf(sTest),
 		tour(route, []string{route}, []string{sCtrl + ".create/2"}, []string{sOrders + ".create/2"}),
 		area("shop", "orders", "ctx:shop:Shop.Orders", "ctx:shop:Shop.Billing"),
 		area("shop", "web", "ctx:shop:ShopWeb.OrderController", "ctx:shop:ShopWeb.OrderLive"),
@@ -442,7 +465,7 @@ func TestExplainStatusCoverage(t *testing.T) {
 	x.snapshotWith("snapshot-s3")
 	out := cli(t, x.db, "status", "two")
 	for _, want := range []string{
-		"explained: 8 explanations · 0 stale · business view 1 domains, 1 flows",
+		"explained: 9 explanations · 0 stale · business view 1 domains, 1 flows",
 		"shop                       areas 3 (5/5 contexts) · modules with a summary 1/4 (25%) · entry points in a tour 1/2 (50%) · stale 0",
 		"engine                     areas 0 (0/1 contexts) · modules with a summary 0/1 (0%) · tours 1 (no routes or event handlers) · stale 0",
 	} {
@@ -472,7 +495,7 @@ func TestExplainSkillCommandsExist(t *testing.T) {
 		for _, cmd := range strings.Split(line, "cartographer explain ")[1:] {
 			n++
 			fields := strings.Fields(strings.Trim(cmd, "`"))
-			if len(fields) == 0 || (fields[0] != "todo" && fields[0] != "add" && fields[0] != "list") {
+			if len(fields) == 0 || !strings.Contains(" todo add list remove reach ", " "+fields[0]+" ") {
 				t.Errorf("unknown subcommand in %q", line)
 				continue
 			}
@@ -485,5 +508,180 @@ func TestExplainSkillCommandsExist(t *testing.T) {
 	}
 	if n < 3 {
 		t.Fatalf("found %d explain commands in the skill", n)
+	}
+}
+
+func (x *explainWorld) list(args ...string) string {
+	x.t.Helper()
+	return cli(x.t, x.db, append([]string{"explain", "list", "two"}, args...)...)
+}
+
+// R1-M1 / A1-1: a domain and a tour stamp every function they cite, so
+// they go stale when one changes, even though the batch they came from
+// carried only the entry points' fingerprints.
+func TestExplainDomainAndTourGoStale(t *testing.T) {
+	x := newExplainWorld(t)
+	fps := allFingerprints(x.todo("--kind", "domain"))
+	x.mustAdd(fps, x.shop,
+		domain(flow("Customer places an order", step("Fills the form", route), step("The order is made", sOrders+".create/2"))),
+		tour(route, []string{route}, []string{sCtrl + ".create/2"}, []string{sOrders + ".create/2"}))
+	x.snapshotWith("snapshot-s2")
+	x.snapshotWithEdit("snapshot-s3", "o1-edited", nil)
+	out := x.list()
+	for _, id := range []string{"domain:shop:orders", "tour:" + route} {
+		if !regexpLine(out, id, "generated · stale") {
+			t.Errorf("%s is not stale after Shop.Orders.create changed:\n%s", id, out)
+		}
+	}
+}
+
+func regexpLine(out, id, status string) bool {
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, id) && strings.Contains(l, status) {
+			return true
+		}
+	}
+	return false
+}
+
+// R1-M1: a cite the batch carries no fingerprint for, from a snapshot the
+// map has moved past, is refused and named, never stamped from the new map.
+func TestExplainAddRefusesUnstampedCite(t *testing.T) {
+	x := newExplainWorld(t)
+	cli(t, x.db, "import", twoRepoSnapshot(t, "snapshot-s2", "o1-edited"))
+	item := summaryOf(sCtrl)
+	item["cites"] = []string{sOrders + ".create/2"}
+	out, err := x.add(map[string]string{sCtrl: "whatever"}, "snapshot-s1", x.shop, item)
+	if err == nil || !strings.Contains(out, "no fingerprint for "+sOrders+".create/2") {
+		t.Fatalf("an unstamped cite from an older batch: %v\n%s", err, out)
+	}
+}
+
+// R1-M2 / A1-10: an explanation whose subject left the map is listed as
+// gone; explain remove deletes it; a --from worktree's folder replaces
+// the snapshot's for that repo, so a file deleted there is gone.
+func TestExplainGoneAndRemove(t *testing.T) {
+	x := newExplainWorld(t)
+	x.mustAdd(nil, x.shop, summaryOf(sLive), summaryOf(handler), summaryOf(sBilling))
+	x.snapshotWith("snapshot-s2")
+	// The handler's event is renamed.
+	x.snapshotWithEdit("snapshot-s3", "o1", func(shop, _ *facts.Doc) {
+		shop.EventHandlers[0].Event = "submit"
+	})
+	td := x.todo("--kind", "summary", "--from", x.shop)
+	var gone []string
+	for _, b := range td.Batches {
+		for _, it := range b.Items {
+			if it.Reason == "gone" {
+				gone = append(gone, it.ID)
+			}
+		}
+	}
+	if strings.Join(gone, " ") != "summary:"+handler {
+		t.Fatalf("gone %v, want the renamed handler's summary", gone)
+	}
+	if out := cli(t, x.db, "explain", "remove", "summary:"+handler, "--to", x.shop); !strings.Contains(out, "removed ") {
+		t.Fatalf("remove: %s", out)
+	}
+	td = x.todo("--kind", "summary", "--from", x.shop)
+	for _, b := range td.Batches {
+		for _, it := range b.Items {
+			if it.ID == "summary:"+handler {
+				t.Fatalf("still listed after remove: %+v", it)
+			}
+		}
+	}
+	// Deleting a file in the worktree drops the snapshot's copy too.
+	os.Remove(filepath.Join(x.shop, ".cartographer/annotations/generated", explain.FileName("summary:"+sBilling)))
+	if got := abouts(x.todo("--kind", "summary", "--from", x.shop)); !contains(got, sBilling) {
+		t.Errorf("deleted in the worktree but not listed: %v", got)
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// R1-M3: the tour and business-view items list every entry point, every
+// repo's, with no cut-off.
+func TestExplainTodoListsEveryEntryPoint(t *testing.T) {
+	x := newExplainWorld(t)
+	x.snapshotWithEdit("snapshot-s2", "o1", func(shop, _ *facts.Doc) {
+		for i := 0; i < 70; i++ {
+			shop.EventHandlers = append(shop.EventHandlers, facts.EventHandler{Function: sLive + ".handle_event/3", Event: "ev" + itoa(i), Source: "head", Line: 5 + i})
+		}
+	})
+	td := x.todo("--kind", "tour,domain")
+	n := map[string]int{}
+	for _, b := range td.Batches {
+		for _, it := range b.Items {
+			list, _ := it.Facts["entry_points"].([]any)
+			n[it.Kind+"/"+b.Repo] = len(list)
+		}
+	}
+	if n["tour/shop"] != 72 || n["tour/engine"] != 1 || n["domain/engine"] != 73 {
+		t.Fatalf("entry points listed: %v, want shop 72, engine 1, the business view all 73", n)
+	}
+}
+
+// R1-M4 / A1-5: the project's overview (D35) is asked for by todo, added
+// to the anchor repo about project:<name>, and stops being listed.
+func TestExplainOverview(t *testing.T) {
+	x := newExplainWorld(t)
+	td := x.todo("--kind", "overview")
+	if len(td.Batches) != 1 || td.Batches[0].Items[0].ID != "overview:engine" || td.Batches[0].Items[0].About != "project:two" {
+		t.Fatalf("overview todo: %+v", td.Batches)
+	}
+	ov := map[string]any{"kind": "overview", "about": "project:two", "title": "Two", "summary": "A shop and an engine.", "body": "…", "cites": []string{route}}
+	if out, err := x.add(nil, "snapshot-s1", x.engine, map[string]any{"kind": "overview", "about": "project:other", "summary": "x"}); err == nil || !strings.Contains(out, "an overview's about is project:two") {
+		t.Fatalf("wrong about: %v\n%s", err, out)
+	}
+	x.mustAdd(nil, x.engine, ov)
+	if got := abouts(x.todo("--kind", "overview", "--from", x.engine)); len(got) != 0 {
+		t.Fatalf("overview still listed: %v", got)
+	}
+}
+
+// A1-2: the area set is checked on what is kept: an area refused for a
+// bad cite takes the set with it, so no partial set is written.
+func TestExplainAreaSetCheckedAfterRefusals(t *testing.T) {
+	x := newExplainWorld(t)
+	bad := area("shop", "web", "ctx:shop:ShopWeb.OrderController", "ctx:shop:ShopWeb.OrderLive", "ctx:shop:Shop.OrdersTest")
+	bad["cites"] = []string{"shop:Shop.Gone.fun/0"}
+	out, err := x.add(nil, "snapshot-s1", x.shop, area("shop", "orders", "ctx:shop:Shop.Orders", "ctx:shop:Shop.Billing"), bad)
+	if err == nil || !strings.Contains(out, "refused area:shop:orders: the area set of shop must hold each context once") {
+		t.Fatalf("one area refused, the other kept: %v\n%s", err, out)
+	}
+	if files, _ := filepath.Glob(filepath.Join(x.shop, ".cartographer/annotations/generated/*.json")); len(files) != 0 {
+		t.Fatalf("a partial area set was written: %v", files)
+	}
+}
+
+// A1-8: a step citing only "" cites no code.
+func TestExplainDomainRefusesEmptyCite(t *testing.T) {
+	x := newExplainWorld(t)
+	out, err := x.add(nil, "snapshot-s1", x.shop, domain(flow("Customer pays", step("Pays", ""))))
+	if err == nil || !strings.Contains(out, `step "Pays" has an empty cite`) {
+		t.Fatalf("an empty cite: %v\n%s", err, out)
+	}
+}
+
+// A1-7: a worktree file that doesn't parse is reported by todo and list.
+func TestExplainReportsUnparsedWorktreeFiles(t *testing.T) {
+	x := newExplainWorld(t)
+	p := filepath.Join(x.shop, ".cartographer/annotations/generated/broken.json")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	os.WriteFile(p, []byte(`{"annotations":[`), 0o644)
+	td := x.todo("--kind", "area", "--from", x.shop)
+	if len(td.Skipped) != 1 || !strings.HasSuffix(td.Skipped[0].File, "broken.json") {
+		t.Fatalf("todo skipped %+v", td.Skipped)
+	}
+	if out := x.list("--from", x.shop); !strings.Contains(out, "skipped") || !strings.Contains(out, "broken.json") {
+		t.Fatalf("list:\n%s", out)
 	}
 }

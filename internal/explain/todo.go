@@ -8,13 +8,15 @@ import (
 
 	"github.com/shermanhuman/cartographer/internal/bundle"
 	"github.com/shermanhuman/cartographer/internal/query"
+	"github.com/shermanhuman/cartographer/internal/store"
 )
 
 // TodoOptions narrows a todo.
 type TodoOptions struct {
 	// Kinds to list: summary (modules and entry points), entry (entry
-	// point summaries only), area, tour, domain. Empty lists all, in the
-	// order areas, entry points, tours, business view, modules.
+	// point summaries only), area, tour, domain, overview. Empty lists
+	// all, in the order areas, entry points, tours, business view,
+	// overview, modules.
 	Kinds []string
 	Batch int // items per batch, default 20
 	// Anchor is the repo a project's business view lives in (the
@@ -32,7 +34,10 @@ type Todo struct {
 	// ContextsInNoArea are contexts no area lists (PR3-5): an area set
 	// is incomplete until they are added to one.
 	ContextsInNoArea []string `json:"contexts_in_no_area"`
-	Counts           Counts   `json:"counts"`
+	// Skipped are worktree explanation files that don't parse (the build
+	// skips them too): fix or delete them.
+	Skipped []Skip `json:"skipped"`
+	Counts  Counts `json:"counts"`
 }
 
 // Counts sums a todo by reason.
@@ -40,6 +45,7 @@ type Counts struct {
 	Items   int `json:"items"`
 	Missing int `json:"missing"`
 	Stale   int `json:"stale"`
+	Gone    int `json:"gone"`
 }
 
 // Batch is a group of items of one kind in one repo.
@@ -58,15 +64,11 @@ type Item struct {
 	Kind    string         `json:"kind"`
 	About   string         `json:"about"`
 	ID      string         `json:"id"`
-	Reason  string         `json:"reason"` // missing, stale
+	Reason  string         `json:"reason"` // missing, stale, gone (remove it), or what is missing
 	Changes []string       `json:"changes,omitempty"`
 	Facts   map[string]any `json:"facts"`
 	ids     []string       // entities whose fingerprints the batch carries
 }
-
-// maxEntryPoints caps the entry points one tour or business-view item
-// lists; the rest are counted.
-const maxEntryPoints = 60
 
 func wants(kinds []string, k string) bool {
 	if len(kinds) == 0 {
@@ -80,14 +82,14 @@ func wants(kinds []string, k string) bool {
 	return false
 }
 
-// Todo lists what needs writing in the snapshot q reads, counting the
-// explanations in the worktrees as written.
+// TodoList lists what needs writing in the snapshot q reads, with each
+// worktree's explanations replacing the snapshot's for its repo.
 func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptions) (*Todo, error) {
 	for _, k := range o.Kinds {
 		switch k {
-		case KindSummary, "entry", KindArea, KindTour, KindDomain:
+		case KindSummary, "entry", KindArea, KindTour, KindDomain, KindOverview:
 		default:
-			return nil, fmt.Errorf("explain todo: unknown kind %q (summary, entry, area, tour, domain)", k)
+			return nil, fmt.Errorf("explain todo: unknown kind %q (summary, entry, area, tour, domain, overview)", k)
 		}
 	}
 	if o.Batch <= 0 {
@@ -109,10 +111,15 @@ func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptio
 	for _, r := range repos {
 		commit[r.Name] = r.Revision
 	}
-	t := &Todo{Workspace: ws, Snapshot: q.Snapshot, Batches: []Batch{}, ContextsInNoArea: []string{}}
+	anchor := o.Anchor
+	if anchor == "" && len(repos) > 0 {
+		anchor = repos[0].Name
+	}
+	t := &Todo{Workspace: ws, Snapshot: q.Snapshot, Batches: []Batch{}, ContextsInNoArea: []string{}, Skipped: nonNilSkips(st.skips)}
 
-	// What exists, and whether it is fresh.
+	// What exists, whether it is fresh, and whether its subject is gone.
 	stale := map[string][]string{} // id -> reasons
+	gone := map[string]bool{}
 	exists := map[string]bundle.Annotation{}
 	for _, a := range st.list() {
 		s, err := st.status(ctx, a)
@@ -123,9 +130,13 @@ func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptio
 		if len(s.Reasons) > 0 {
 			stale[a.ID] = s.Reasons
 		}
+		gone[a.ID] = isGone(a, s.Reasons)
 	}
 	var items []Item
 	add := func(it Item) {
+		if gone[it.ID] {
+			return // listed once, as gone
+		}
 		if r, ok := stale[it.ID]; ok && it.Reason == "" {
 			it.Reason, it.Changes = "stale", r
 		}
@@ -137,6 +148,24 @@ func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptio
 		}
 		items = append(items, it)
 	}
+	// needed reports whether an item with id would be listed (so the work
+	// of its facts is done only then).
+	needed := func(id string) bool {
+		_, ok := exists[id]
+		return !gone[id] && (!ok || stale[id] != nil)
+	}
+	// Gone: the subject is no longer in the map. Remove the file
+	// (explain remove); rewriting it can't succeed.
+	for _, a := range sortedAnns(exists) {
+		kind := a.Kind
+		if kind == kindJourney {
+			kind = KindTour
+		}
+		if gone[a.ID] && (wants(o.Kinds, kind) || (kind == KindSummary && wants(o.Kinds, "entry"))) {
+			items = append(items, Item{Kind: kind, About: a.About, ID: a.ID, Reason: "gone", Changes: stale[a.ID],
+				Facts: map[string]any{"remove": "cartographer explain remove " + a.ID + " --to <worktree of " + store.RepoOfID(a.ID) + ">"}})
+		}
+	}
 
 	contexts, err := contextsByRepo(ctx, q)
 	if err != nil {
@@ -144,7 +173,7 @@ func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptio
 	}
 	inArea := map[string]bool{}
 	for _, a := range exists {
-		if a.Kind == KindArea {
+		if a.Kind == KindArea && !gone[a.ID] {
 			for _, m := range a.Members {
 				inArea[m] = true
 			}
@@ -160,6 +189,20 @@ func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptio
 	eps, err := q.EntryPoints(ctx)
 	if err != nil {
 		return nil, err
+	}
+	compact := func(list []query.EntryPoint) []map[string]any {
+		out := []map[string]any{}
+		for _, ep := range list {
+			e := map[string]any{"id": ep.ID, "label": ep.Label, "repo": ep.Repo}
+			if ep.Candidate {
+				e["candidate"] = true
+			}
+			if s, ok := exists[ID(KindSummary, ep.ID)]; ok {
+				e["summary"] = s.Summary
+			}
+			out = append(out, e)
+		}
+		return out
 	}
 
 	if wants(o.Kinds, KindArea) {
@@ -178,10 +221,8 @@ func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptio
 				items = append(items, it)
 			}
 			for _, a := range sortedAnns(exists) {
-				if a.Kind == KindArea && q.RepoOf(ctx, a.About) == r.Name {
-					if _, ok := stale[a.ID]; ok {
-						add(Item{Kind: KindArea, About: a.About, ID: a.ID, Facts: map[string]any{"title": a.Title, "members": a.Members, "contexts": contextFacts(contexts[r.Name], a.Members)}, ids: append([]string{a.About}, a.Members...)})
-					}
+				if a.Kind == KindArea && store.RepoOfID(a.ID) == r.Name && needed(a.ID) {
+					add(Item{Kind: KindArea, About: a.About, ID: a.ID, Facts: map[string]any{"title": a.Title, "members": a.Members, "contexts": contextFacts(contexts[r.Name], a.Members)}, ids: a.Members})
 				}
 			}
 		}
@@ -191,23 +232,35 @@ func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptio
 			if ep.Candidate {
 				continue // candidates start tours; they aren't entry points to summarise
 			}
-			it := Item{Kind: KindSummary, About: ep.ID, ID: ID(KindSummary, ep.ID), Facts: map[string]any{"entry_point": ep.Label, "repo": ep.Repo}}
+			id := ID(KindSummary, ep.ID)
+			if !needed(id) {
+				continue
+			}
+			it := Item{Kind: KindSummary, About: ep.ID, ID: id, Facts: map[string]any{"entry_point": ep.Label, "repo": ep.Repo}}
 			it.ids = []string{ep.ID}
-			if reach, err := q.Reach(ctx, ep.ID, 8); err == nil && len(reach) > 0 {
+			reach, err := q.Reach(ctx, ep.ID, 8)
+			if err != nil {
+				return nil, err
+			}
+			if len(reach) > 0 {
 				it.Facts["reaches"] = reach
+				it.ids = append(it.ids, reachIDs(reach)...)
 			}
 			add(it)
 		}
 	}
 	if wants(o.Kinds, KindTour) {
 		tours := map[string]int{}
-		for _, a := range exists {
-			if a.Kind == kindJourney && a.Draft {
-				tours[q.RepoOf(ctx, a.About)]++
-				if _, ok := stale[a.ID]; ok {
-					reach, _ := q.Reach(ctx, a.About, 12)
-					it := Item{Kind: KindTour, About: a.About, ID: a.ID, Facts: map[string]any{"title": a.Title, "reach": reach}}
-					it.ids = append([]string{a.About}, reachIDs(reach)...)
+		for _, a := range sortedAnns(exists) {
+			if a.Kind == kindJourney && a.Draft && !gone[a.ID] {
+				tours[store.RepoOfID(a.ID)]++
+				if needed(a.ID) {
+					reach, err := q.Reach(ctx, a.About, 12)
+					if err != nil {
+						return nil, err
+					}
+					it := Item{Kind: KindTour, About: a.About, ID: a.ID, Facts: map[string]any{"title": a.Title, "steps": a.Steps, "reach": reach}}
+					it.ids = append(reachIDs(reach), a.AllCites()...)
 					add(it)
 				}
 			}
@@ -221,63 +274,55 @@ func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptio
 			if len(list) == 0 || tours[r.Name] > 0 {
 				continue
 			}
-			it := Item{Kind: KindTour, About: r.Name, ID: "", Reason: "no tours", Facts: map[string]any{}}
-			var starts []map[string]any
-			for i, ep := range list {
-				if i == maxEntryPoints {
-					it.Facts["more_entry_points"] = len(list) - maxEntryPoints
-					break
-				}
-				reach, err := q.Reach(ctx, ep.ID, 12)
-				if err != nil {
-					return nil, err
-				}
-				starts = append(starts, map[string]any{"id": ep.ID, "label": ep.Label, "candidate": ep.Candidate, "reach": reach})
+			// Every entry point, compactly; `explain reach <id>` gives a
+			// start's call-graph order.
+			it := Item{Kind: KindTour, About: r.Name, ID: "", Reason: "no tours", Facts: map[string]any{
+				"entry_points": compact(list), "reach": "cartographer explain reach <entry point id> lists a start's steps in call-graph order"}}
+			for _, ep := range list {
 				it.ids = append(it.ids, ep.ID)
-				it.ids = append(it.ids, reachIDs(reach)...)
 			}
-			it.Facts["entry_points"] = starts
 			items = append(items, it)
 		}
 	}
 	if wants(o.Kinds, KindDomain) {
-		anchor := o.Anchor
-		if anchor == "" && len(repos) > 0 {
-			anchor = repos[0].Name
-		}
 		domains := 0
 		for _, a := range sortedAnns(exists) {
 			if a.Kind == KindDomain {
 				domains++
-				if _, ok := stale[a.ID]; ok {
+				if needed(a.ID) {
 					add(Item{Kind: KindDomain, About: a.About, ID: a.ID, Facts: map[string]any{"title": a.Title, "flows": a.Steps}, ids: a.AllCites()})
 				}
 			}
 		}
 		if domains == 0 && anchor != "" {
 			it := Item{Kind: KindDomain, About: "domain:" + anchor + ":*", Reason: "no business view", Facts: map[string]any{"anchor": anchor}}
-			var areas []map[string]any
-			for _, a := range sortedAnns(exists) {
-				if a.Kind == KindArea {
-					areas = append(areas, map[string]any{"id": a.About, "title": a.Title, "summary": a.Summary})
-				}
-			}
-			it.Facts["areas"] = areas
-			var starts []map[string]any
-			for i, ep := range eps {
-				if i == maxEntryPoints {
-					it.Facts["more_entry_points"] = len(eps) - maxEntryPoints
-					break
-				}
-				e := map[string]any{"id": ep.ID, "label": ep.Label, "repo": ep.Repo}
-				if s, ok := exists[ID(KindSummary, ep.ID)]; ok {
-					e["summary"] = s.Summary
-				}
-				starts = append(starts, e)
+			it.Facts["areas"] = areaList(exists)
+			it.Facts["entry_points"] = compact(eps) // every repo's
+			for _, ep := range eps {
 				it.ids = append(it.ids, ep.ID)
 			}
-			it.Facts["entry_points"] = starts
 			items = append(items, it)
+		}
+	}
+	if wants(o.Kinds, KindOverview) && anchor != "" {
+		id := OverviewID(anchor)
+		if needed(id) {
+			var domains []map[string]any
+			for _, a := range sortedAnns(exists) {
+				if a.Kind == KindDomain {
+					domains = append(domains, map[string]any{"id": a.About, "title": a.Title, "summary": a.Summary})
+				}
+			}
+			var rs []string
+			for _, r := range repos {
+				rs = append(rs, r.Name)
+			}
+			it := Item{Kind: KindOverview, About: store.ProjectPrefix + ws, ID: id, Facts: map[string]any{
+				"project": ws, "anchor": anchor, "repos": rs, "areas": areaList(exists), "domains": domains}}
+			if a, ok := exists[id]; ok {
+				it.ids = a.AllCites()
+			}
+			add(it)
 		}
 	}
 	if wants(o.Kinds, KindSummary) && !onlyEntry(o.Kinds) {
@@ -286,7 +331,11 @@ func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptio
 			return nil, err
 		}
 		for _, m := range mods {
-			it := Item{Kind: KindSummary, About: m.ID, ID: ID(KindSummary, m.ID), Facts: map[string]any{"module": m.Name, "file": m.File, "context": m.Context, "functions": m.Functions}}
+			id := ID(KindSummary, m.ID)
+			if !needed(id) {
+				continue
+			}
+			it := Item{Kind: KindSummary, About: m.ID, ID: id, Facts: map[string]any{"module": m.Name, "file": m.File, "context": m.Context, "functions": m.Functions}}
 			if m.Test {
 				it.Facts["test"] = true
 			}
@@ -300,9 +349,9 @@ func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptio
 	var order []key
 	groups := map[key][]Item{}
 	for _, it := range items {
-		repo := q.RepoOf(ctx, it.About)
-		if repo == "" {
-			repo, _, _ = strings.Cut(strings.TrimPrefix(strings.TrimPrefix(it.About, "area:"), "domain:"), ":")
+		repo := store.RepoOfID(it.About)
+		if it.ID != "" {
+			repo = store.RepoOfID(it.ID)
 		}
 		k := key{it.Kind, repo}
 		if _, ok := groups[k]; !ok {
@@ -310,9 +359,12 @@ func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptio
 		}
 		groups[k] = append(groups[k], it)
 		t.Counts.Items++
-		if it.Reason == "stale" {
+		switch it.Reason {
+		case "stale":
 			t.Counts.Stale++
-		} else {
+		case "gone":
+			t.Counts.Gone++
+		default:
 			t.Counts.Missing++
 		}
 	}
@@ -334,6 +386,51 @@ func TodoList(ctx context.Context, q *query.Q, worktrees []Worktree, o TodoOptio
 		}
 	}
 	return t, nil
+}
+
+// isGone reports an explanation whose subject left the map: a summary's
+// or tour's about, or every member of an area.
+func isGone(a bundle.Annotation, reasons []string) bool {
+	has := func(id string) bool {
+		for _, r := range reasons {
+			if r == "missing: "+id {
+				return true
+			}
+		}
+		return false
+	}
+	switch a.Kind {
+	case KindSummary, kindJourney:
+		return has(a.About)
+	case KindArea:
+		if len(a.Members) == 0 {
+			return false
+		}
+		for _, m := range a.Members {
+			if !has(m) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func areaList(exists map[string]bundle.Annotation) []map[string]any {
+	var areas []map[string]any
+	for _, a := range sortedAnns(exists) {
+		if a.Kind == KindArea {
+			areas = append(areas, map[string]any{"id": a.About, "title": a.Title, "summary": a.Summary})
+		}
+	}
+	return areas
+}
+
+func nonNilSkips(s []Skip) []Skip {
+	if s == nil {
+		return []Skip{}
+	}
+	return s
 }
 
 func onlyEntry(kinds []string) bool {
@@ -374,7 +471,7 @@ type ctxRow struct {
 }
 
 func contextsByRepo(ctx context.Context, q *query.Q) (map[string][]ctxRow, error) {
-	rows, err := q.S.DB.QueryContext(ctx, `SELECT c.id, c.repo, c.name, m.name, coalesce(fl.category, '') = 'test' OR m.file GLOB 'test/*' OR m.file GLOB 'tests/*'
+	rows, err := q.S.DB.QueryContext(ctx, `SELECT c.id, c.repo, c.name, m.name, `+query.TestCode("fl", "m.file")+`
 	  FROM contexts c LEFT JOIN modules m ON m.snapshot_id = c.snapshot_id AND m.context = c.id
 	  LEFT JOIN files fl ON fl.snapshot_id = m.snapshot_id AND fl.repo = m.repo AND fl.path = m.file
 	  WHERE c.snapshot_id = ? ORDER BY c.repo, c.id, m.name`, q.Snapshot)
@@ -450,8 +547,24 @@ type modRow struct {
 }
 
 func modulesOf(ctx context.Context, q *query.Q) ([]modRow, error) {
-	rows, err := q.S.DB.QueryContext(ctx, `SELECT m.id, m.name, m.file, m.context, coalesce(fl.category, '') = 'test' OR m.file GLOB 'test/*' OR m.file GLOB 'tests/*',
-	    coalesce((SELECT group_concat(f.id, char(10)) FROM (SELECT id FROM functions f WHERE f.snapshot_id = m.snapshot_id AND f.module = m.id ORDER BY line, id) f), '')
+	fns := map[string][]string{}
+	frows, err := q.S.DB.QueryContext(ctx, `SELECT module, id FROM functions WHERE snapshot_id = ? ORDER BY module, line, id`, q.Snapshot)
+	if err != nil {
+		return nil, err
+	}
+	for frows.Next() {
+		var mod, id string
+		if err := frows.Scan(&mod, &id); err != nil {
+			frows.Close()
+			return nil, err
+		}
+		fns[mod] = append(fns[mod], id)
+	}
+	frows.Close()
+	if err := frows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err := q.S.DB.QueryContext(ctx, `SELECT m.id, m.name, m.file, m.context, `+query.TestCode("fl", "m.file")+`
 	  FROM modules m LEFT JOIN files fl ON fl.snapshot_id = m.snapshot_id AND fl.repo = m.repo AND fl.path = m.file
 	  WHERE m.snapshot_id = ? ORDER BY 5, m.repo, m.id`, q.Snapshot)
 	if err != nil {
@@ -461,13 +574,10 @@ func modulesOf(ctx context.Context, q *query.Q) ([]modRow, error) {
 	var out []modRow
 	for rows.Next() {
 		var m modRow
-		var fns string
-		if err := rows.Scan(&m.ID, &m.Name, &m.File, &m.Context, &m.Test, &fns); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.File, &m.Context, &m.Test); err != nil {
 			return nil, err
 		}
-		if fns != "" {
-			m.Functions = strings.Split(fns, "\n")
-		}
+		m.Functions = fns[m.ID]
 		out = append(out, m)
 	}
 	return out, rows.Err()

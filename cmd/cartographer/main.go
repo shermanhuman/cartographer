@@ -64,7 +64,7 @@ Sharing (GitHub Markdown, PDF, SVG):
                               print view through headless Chrome (optional)
 
 Explaining (an agent's cartographer:explain skill runs these):
-  explain todo [project] [--from DIR]... [--kind summary|entry|area|tour|domain] [--batch N]
+  explain todo [project] [--from DIR]... [--kind summary|entry|area|tour|domain|overview] [--batch N]
                               JSON batches of what has no explanation or a stale one, each
                               with its mapped commit and fingerprints; --from worktrees'
                               unmerged explanation files count as written
@@ -73,6 +73,10 @@ Explaining (an agent's cartographer:explain skill runs these):
                               repo worktree DIR (.cartographer/annotations/generated/)
   explain list [project] [--from DIR]...
                               every explanation with its status (generated or stale)
+  explain remove ID... --to DIR
+                              delete explanations whose subject is gone (todo: reason gone)
+  explain reach <entry point id> [project]
+                              a tour start's steps in call-graph order (JSON)
 
 UI:
   serve [--port 7878] [--open]  browse the map at http://127.0.0.1:7878 (loopback only)
@@ -260,7 +264,7 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.head, "head", false, "refresh: build the working copies as they are (with --from and its own --db)")
 	fs.Var(fromFlag{&c.froms, &c.from}, "from", "refresh --head: a member checkout of the project to build; explain todo/list: a repo worktree whose explanation files count as written (repeatable)")
 	fs.StringVar(&c.to, "to", "", "explain add: the repo worktree to write the explanation files into")
-	fs.StringVar(&c.kind, "kind", "", "explain todo: summary, entry, area, tour or domain (comma-separated; default all)")
+	fs.StringVar(&c.kind, "kind", "", "explain todo: summary, entry, area, tour, domain or overview (comma-separated; default all)")
 	fs.IntVar(&c.batch, "batch", 20, "explain todo: items per batch")
 	fs.StringVar(&c.model, "model", "", "explain add: the model that wrote the explanations (generated.model)")
 	fs.StringVar(&c.projectName, "project", "", "project init: the project the repo belongs to")
