@@ -64,7 +64,7 @@ func TestLocateAndCheck(t *testing.T) {
 	if rep.Repos[2].Note != "no local checkout found" {
 		t.Errorf("missing: %+v", rep.Repos[2])
 	}
-	if got := rep.Summary(); got != "shop-app 1 commits behind, 2 files changed" {
+	if got := rep.Summary(); got != "shop-app 1 commit behind, 2 files changed" {
 		t.Errorf("summary = %q", got)
 	}
 }
@@ -228,7 +228,7 @@ func TestLocateOriginOutranksExplicit(t *testing.T) {
 // A rebuild note rides along in the summary and the status lines.
 func TestReportCarriesRebuildNote(t *testing.T) {
 	rep := &Report{Repos: []State{{Name: "shop-app", Revision: "aaaaaaaaaa", Behind: 1, Changed: map[string]bool{}, Path: "/x"}}, Rebuild: "rebuilding since 10:00"}
-	if got := rep.Summary(); got != "shop-app 1 commits behind; rebuilding since 10:00" {
+	if got := rep.Summary(); got != "shop-app 1 commit behind; rebuilding since 10:00" {
 		t.Errorf("summary = %q", got)
 	}
 	if lines := rep.Lines(); len(lines) != 2 || lines[1] != "rebuilding since 10:00" {

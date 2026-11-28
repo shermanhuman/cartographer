@@ -497,12 +497,18 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 				return err
 			}
 			fmt.Fprintf(w, "added local workspace %s (%s) to %s; queries rebuild it when its checkouts move past the map\n", dir, name, userconfig.Path())
+			if cfg, err := userconfig.Load(); err == nil {
+				configWarnings(cfg, errOut)
+			}
 			return nil
 		}
 		if err := userconfig.AddWorkspace(pos[1]); err != nil {
 			return err
 		}
 		fmt.Fprintf(w, "added %s to %s\n", pos[1], userconfig.Path())
+		if cfg, err := userconfig.Load(); err == nil {
+			configWarnings(cfg, errOut)
+		}
 		return nil
 	case "pull":
 		if len(pos) > 0 {
@@ -514,6 +520,7 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		if err != nil {
 			return err
 		}
+		configWarnings(cfg, errOut)
 		if len(cfg.Workspaces) == 0 {
 			return errors.New("no workspaces configured: cartographer pull <owner/name>")
 		}
