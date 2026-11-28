@@ -98,8 +98,17 @@ type candidate struct {
 // have steps and its steps cite code; an area set covers each context of
 // the repo once), stamps it with the input's fingerprints and writes it to
 // the worktree, one file per item.
-func Add(ctx context.Context, q *query.Q, in *Input, w Worktree, o AddOptions) (*Result, error) {
-	st, err := load(ctx, q, []Worktree{w})
+//
+// others are the other repos' worktrees (todo's --from): their unmerged
+// explanations count as existing, so add sees the set todo showed (R2-M1).
+func Add(ctx context.Context, q *query.Q, in *Input, w Worktree, o AddOptions, others ...Worktree) (*Result, error) {
+	wts := []Worktree{w}
+	for _, x := range others {
+		if x.Dir != w.Dir {
+			wts = append(wts, x)
+		}
+	}
+	st, err := load(ctx, q, wts)
 	if err != nil {
 		return nil, err
 	}
@@ -190,55 +199,77 @@ func Add(ctx context.Context, q *query.Q, in *Input, w Worktree, o AddOptions) (
 		cands = append(cands, c)
 	}
 
-	// Check every candidate against the map, with the new areas joining
-	// the existing set; then check the area set the survivors would leave.
-	// A refused area set leaves the existing areas, so the others are
-	// checked again against those (A1-2: what is checked is what is kept).
-	refusedAreas := map[string]bool{}
-	var keep []candidate
-	var stamps map[string]map[string]string
-	for {
+	// One final set of accepted areas comes first (A2-1): an area is kept
+	// only if its own checks pass against the existing areas plus the
+	// other kept ones, and the repo's area set they leave is whole. Every
+	// other item is then checked, and every item stamped, against that one
+	// set, so nothing can cite an area that isn't stored.
+	accepted := map[string]bool{}
+	for _, c := range cands {
+		if c.a.Kind == KindArea {
+			accepted[c.a.ID] = true
+		}
+	}
+	areaPrints := func() *store.Prints {
 		areas := store.AreasOf(st.list())
 		for _, c := range cands {
-			if c.a.Kind == KindArea && !refusedAreas[c.a.ID] {
+			if c.a.Kind == KindArea && accepted[c.a.ID] {
 				areas[c.a.About] = c.a.Members
 			}
 		}
-		prints := &store.Prints{Q: q.S.DB, Snapshot: q.Snapshot, Areas: areas}
-		var refusals []Refusal
-		keep, stamps = nil, map[string]map[string]string{}
+		return &store.Prints{Q: q.S.DB, Snapshot: q.Snapshot, Areas: areas}
+	}
+	areaRefusal := map[string]string{}
+	for changed := true; changed; {
+		changed = false
+		prints := areaPrints()
+		var kept []candidate
 		for _, c := range cands {
-			a := c.a
-			if refusedAreas[a.ID] {
+			if c.a.Kind != KindArea || !accepted[c.a.ID] {
 				continue
 			}
-			reason, stamp, err := checkItem(ctx, q, prints, in, a)
+			reason, _, err := checkItem(ctx, q, prints, in, c.a)
 			if err != nil {
 				return nil, err
 			}
 			if reason != "" {
-				refusals = append(refusals, Refusal{a.ID, reason})
+				accepted[c.a.ID], areaRefusal[c.a.ID], changed = false, reason, true
 				continue
 			}
-			keep = append(keep, c)
-			stamps[a.ID] = stamp
+			kept = append(kept, c)
 		}
-		areaOK, err := checkAreas(ctx, q, st, keep, w.Repo)
+		if changed {
+			continue
+		}
+		areaOK, err := checkAreas(ctx, q, st, kept, w.Repo)
 		if err != nil {
 			return nil, err
 		}
-		again := false
 		for id, reason := range areaOK {
 			if reason != "" {
-				refusedAreas[id] = true
-				res.Refused = append(res.Refused, Refusal{id, reason})
-				again = true
+				accepted[id], areaRefusal[id], changed = false, reason, true
 			}
 		}
-		if !again {
-			res.Refused = append(res.Refused, refusals...)
-			break
+	}
+	prints := areaPrints()
+	var keep []candidate
+	stamps := map[string]map[string]string{}
+	for _, c := range cands {
+		a := c.a
+		if reason, ok := areaRefusal[a.ID]; ok {
+			res.Refused = append(res.Refused, Refusal{a.ID, reason})
+			continue
 		}
+		reason, stamp, err := checkItem(ctx, q, prints, in, a)
+		if err != nil {
+			return nil, err
+		}
+		if reason != "" {
+			res.Refused = append(res.Refused, Refusal{a.ID, reason})
+			continue
+		}
+		keep = append(keep, c)
+		stamps[a.ID] = stamp
 	}
 	sort.Slice(res.Refused, func(i, j int) bool { return res.Refused[i].ID < res.Refused[j].ID })
 

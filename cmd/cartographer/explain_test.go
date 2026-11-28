@@ -685,3 +685,67 @@ func TestExplainReportsUnparsedWorktreeFiles(t *testing.T) {
 		t.Fatalf("list:\n%s", out)
 	}
 }
+
+func (x *explainWorld) addFrom(worktree string, from []string, items ...map[string]any) (string, error) {
+	x.t.Helper()
+	p := filepath.Join(x.t.TempDir(), "batch.json")
+	writeJSON(x.t, p, map[string]any{"workspace": "two", "snapshot": "snapshot-s1", "fingerprints": map[string]string{}, "annotations": items})
+	args := []string{"explain", "add", p, "--to", worktree, "--db", x.db}
+	for _, f := range from {
+		args = append(args, "--from", f)
+	}
+	var out bytes.Buffer
+	err := run(context.Background(), args, &out)
+	return out.String(), err
+}
+
+// R2-M1: add sees the other repos' unmerged explanations through --from,
+// as todo does, so the overview (in the anchor) can cite shop's areas.
+func TestExplainAddSeesOtherWorktrees(t *testing.T) {
+	x := newExplainWorld(t)
+	x.mustAdd(nil, x.shop,
+		area("shop", "orders", "ctx:shop:Shop.Orders", "ctx:shop:Shop.Billing"),
+		area("shop", "web", "ctx:shop:ShopWeb.OrderController", "ctx:shop:ShopWeb.OrderLive"),
+		area("shop", "tests", "ctx:shop:Shop.OrdersTest"))
+	ov := map[string]any{"kind": "overview", "about": "project:two", "title": "Two", "summary": "A shop and an engine.", "cites": []string{"area:shop:orders"}}
+	if out, err := x.addFrom(x.engine, nil, ov); err == nil || !strings.Contains(out, "area:shop:orders") {
+		t.Fatalf("without --from the unmerged area is unknown: %v\n%s", err, out)
+	}
+	if out, err := x.addFrom(x.engine, []string{x.shop, x.engine}, ov); err != nil {
+		t.Fatalf("with --from shop: %v\n%s", err, out)
+	}
+}
+
+// A2-1: an area refused for its own cite doesn't resolve for anything
+// else in the batch: a summary citing it is refused too, nothing written.
+func TestExplainRefusedAreaCitesNothing(t *testing.T) {
+	x := newExplainWorld(t)
+	bad := area("engine", "render", "ctx:engine:core.render")
+	bad["cites"] = []string{"engine:core::render.gone/0"}
+	sum := summaryOf(eRender)
+	sum["cites"] = []string{"area:engine:render"}
+	out, err := x.add(nil, "snapshot-s1", x.engine, bad, sum)
+	if err == nil || !strings.Contains(out, "refused area:engine:render") || !strings.Contains(out, "refused summary:"+eRender+": cites what the map doesn't have: area:engine:render") {
+		t.Fatalf("want both refused: %v\n%s", err, out)
+	}
+	if files, _ := filepath.Glob(filepath.Join(x.engine, ".cartographer/annotations/generated/*.json")); len(files) != 0 {
+		t.Fatalf("written: %v", files)
+	}
+}
+
+// A2-2: explain remove finds the map from the --to worktree, not the
+// current directory, with two projects in the store.
+func TestExplainRemovePicksMapFromWorktree(t *testing.T) {
+	x := newExplainWorld(t)
+	x.mustAdd(nil, x.shop, summaryOf(sOrders))
+	// A second project, imported later, so it is the store's newest map.
+	other := twoRepoSnapshot(t, "snapshot-s9", "o1")
+	b, _ := os.ReadFile(filepath.Join(other, "manifest.json"))
+	m := strings.NewReplacer(`"workspace": "two"`, `"workspace": "other"`, "acme/engine", "acme/other-engine", "acme/shop", "acme/other-shop").Replace(string(b))
+	os.WriteFile(filepath.Join(other, "manifest.json"), []byte(m), 0o644)
+	cli(t, x.db, "import", other)
+	out := cli(t, x.db, "explain", "remove", "summary:"+sOrders, "--to", x.shop)
+	if !strings.Contains(out, "removed ") {
+		t.Fatalf("remove: %s", out)
+	}
+}
