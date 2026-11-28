@@ -122,7 +122,7 @@ function nodeBadge(e){const [text,tone]=badgeOf(e);return badge(text,tone)}
 function draw(g){
   const stage=$('#stage'), ns=g.nodes.map(n=>({...n,e:byId(n.id)})).filter(n=>n.e);const minX=Math.min(...ns.map(n=>n.x),0), minY=ns.length?Math.min(...ns.map(n=>n.y)):0;for(const n of ns){n.x-=minX;n.y-=minY-20}const byNode=new Map(ns.map(n=>[n.id,n]));dimensions={w:Math.max(600,...ns.map(n=>n.x+260)),h:Math.max(300,...ns.map(n=>n.y+150))};
   const directedPairs=new Set(g.edges.map(x=>JSON.stringify([x.from,x.to])));
-  const paths=g.edges.filter(x=>byNode.has(x.from)&&byNode.has(x.to)).map(x=>{
+  const drawnEdges=g.edges.filter(x=>byNode.has(x.from)&&byNode.has(x.to)).map(x=>{
     const a=byNode.get(x.from),b=byNode.get(x.to);let x1=a.x+235,y1=a.y+63,x2=b.x,y2=b.y+63;
     if(Math.abs(a.x-b.x)<50){x1=a.x+117;y1=a.y+126;x2=b.x+117;y2=b.y}
     if(b.x<a.x-50){x1=a.x;y1=a.y+63;x2=b.x+235;y2=b.y+63}
@@ -132,11 +132,12 @@ function draw(g){
     }
     const d=Math.abs(a.x-b.x)<50?`M${x1},${y1} C${x1},${(y1+y2)/2} ${x2},${(y1+y2)/2} ${x2},${y2}`:`M${x1},${y1} C${(x1+x2)/2},${y1} ${(x1+x2)/2},${y2} ${x2},${y2}`;
     const label=[x.label,x.precision&&x.precision!=='precise'?x.precision:''].filter(Boolean).join(' · ');
-    return `<path d="${d}" class="${x.precision?'p-'+esc(x.precision):''}" marker-end="url(#arrow)"/><text x="${(x1+x2)/2}" y="${(y1+y2)/2-9}" text-anchor="middle">${esc(label)}</text>`;
-  }).join('');
-  stage.innerHTML=`<svg class="edges" width="${dimensions.w}" height="${dimensions.h}" aria-hidden="true"><defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6" style="fill:#9eb7a9;stroke:none"/></marker></defs>${paths}</svg>`+ns.map(n=>`<button class="map-node ${state.focus===n.id?'focused':''}" style="left:${n.x}px;top:${n.y}px" data-select="${esc(n.id)}" title="${esc(n.e.full)}" aria-label="Inspect ${esc(n.e.full)}"><div class="node-top">${icon(n.e)}<span class="node-name">${esc(n.label||n.e.label)}</span></div><div class="node-meta">${esc(n.e.language || kinds[n.e.kind])} · ${esc(shortRepo(n.e.repo))}</div>${n.e.file?`<div class="node-path" title="${esc(n.e.file)}">${esc(n.e.file)}</div>`:''}<div class="node-foot">${nodeBadge(n.e)}<span aria-hidden="true">↗</span></div></button>`).join('');
+    return [`<path d="${d}" class="${x.precision?'p-'+esc(x.precision):''}" marker-end="url(#arrow)"/>`,`<text x="${(x1+x2)/2}" y="${(y1+y2)/2-9}" text-anchor="middle">${esc(label)}</text>`];
+  });
+  const paths=drawnEdges.map(e=>e[0]).join(''), labels=drawnEdges.map(e=>e[1]).join('');
+  stage.innerHTML=`<svg class="edges" width="${dimensions.w}" height="${dimensions.h}" aria-hidden="true"><defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6" style="fill:var(--edge-precise);stroke:none"/></marker></defs>${paths}</svg><svg class="edges edge-labels" width="${dimensions.w}" height="${dimensions.h}" aria-hidden="true">${labels}</svg>`+ns.map(n=>`<button class="map-node ${state.focus===n.id?'focused':''}" style="left:${n.x}px;top:${n.y}px" data-select="${esc(n.id)}" title="${esc(n.e.full)}" aria-label="Inspect ${esc(n.e.full)}"><div class="node-top">${icon(n.e)}<span class="node-name">${esc(n.label||n.e.label)}</span></div><div class="node-meta">${esc(n.e.language || kinds[n.e.kind])} · ${esc(shortRepo(n.e.repo))}</div>${n.e.file?`<div class="node-path" title="${esc(n.e.file)}">${esc(n.e.file)}</div>`:''}<div class="node-foot">${nodeBadge(n.e)}<span aria-hidden="true">↗</span></div></button>`).join('');
   drawn=ns;
-  $('#minimap').innerHTML=`<svg viewBox="0 0 ${dimensions.w} ${dimensions.h}" aria-hidden="true">${ns.map(n=>`<rect x="${n.x}" y="${n.y}" width="235" height="126" rx="14" fill="${n.id===state.focus?'#70a58a':'#d8e5dc'}"/>`).join('')}</svg>`;
+  $('#minimap').innerHTML=`<svg viewBox="0 0 ${dimensions.w} ${dimensions.h}" aria-hidden="true">${ns.map(n=>`<rect x="${n.x}" y="${n.y}" width="235" height="126" rx="14" style="fill:${n.id===state.focus?'var(--link)':'var(--border)'}"/>`).join('')}</svg>`;
   $('#list-view').innerHTML=ns.map(n=>`<button class="entity-row" data-select="${esc(n.id)}">${icon(n.e)}<span><strong>${esc(n.label||n.e.label)}</strong><small>${esc(n.e.full)}</small></span>${nodeBadge(n.e)}</button>`).join('')||'<div class="empty-state">No entities in this view.</div>';
   $('#canvas').hidden=listMode;$('#list-view').hidden=!$('#canvas').hidden;$('.map-controls').hidden=$('#canvas').hidden;$('#minimap').hidden=$('#canvas').hidden;$('.legend').hidden=$('#canvas').hidden;
   $('#list-toggle').textContent=listMode?'Map view':'List view';
@@ -244,7 +245,7 @@ async function render(){
 }
 
 function canExportSVG(){return Boolean(currentGraph&&!currentGraph.journey&&!currentGraph.browser&&drawn.length)}
-function buildSVG(withFooter=true){return exportSVG({edges:$('#stage svg.edges'),nodes:drawn.map(n=>({x:n.x,y:n.y,label:n.label||n.e.label,full:n.e.full,meta:`${n.e.language||kinds[n.e.kind]} · ${shortRepo(n.e.repo)}`,path:n.e.file||'',badge:badgeOf(n.e)[0],focused:n.id===state.focus})),width:dimensions.w,height:dimensions.h,title:currentGraph.title,subtitle:currentGraph.subtitle,footer:withFooter?footerText(status):''})}
+function buildSVG(withFooter=true){return exportSVG({edges:$('#stage svg.edges:not(.edge-labels)'),labels:$('#stage svg.edge-labels'),nodes:drawn.map(n=>({x:n.x,y:n.y,label:n.label||n.e.label,full:n.e.full,meta:`${n.e.language||kinds[n.e.kind]} · ${shortRepo(n.e.repo)}`,path:n.e.file||'',badge:badgeOf(n.e)[0],focused:n.id===state.focus})),width:dimensions.w,height:dimensions.h,title:currentGraph.title,subtitle:currentGraph.subtitle,footer:withFooter?footerText(status):''})}
 // The print view: the live graph becomes a scalable SVG and every export
 // carries the provenance footer. Snippet mode prints only the graph and
 // details panel.
@@ -281,7 +282,7 @@ document.addEventListener('click',event=>{const b=event.target.closest('button,a
   else if(b.dataset.tab)navigate({tab:b.dataset.tab});
   else if(b.dataset.page!==undefined)navigate({page:Number(b.dataset.page),focus:''});
   else if(b.dataset.searchResult){$('#search-dialog').close();explore(b.dataset.searchResult)}
-  else if(b.dataset.searchKind){searchKind=b.dataset.searchKind;document.querySelectorAll('[data-search-kind]').forEach(el=>el.classList.toggle('selected',el===b));search()}
+  else if(b.dataset.searchKind){searchKind=b.dataset.searchKind;document.querySelectorAll('[data-search-kind]').forEach(el=>{el.classList.toggle('selected',el===b);el.setAttribute('aria-pressed',String(el===b))});search()}
 });
 $('#stage').addEventListener('dblclick',event=>{const node=event.target.closest('[data-select]');if(node)explore(node.dataset.select)});
 $('#search-open').onclick=openSearch;$('#global-search').oninput=search;$('#provenance').onclick=sources;$('#source-button').onclick=sources;$('#close-sources').onclick=()=>$('#sources-dialog').close();

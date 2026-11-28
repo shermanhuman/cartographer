@@ -244,9 +244,11 @@ starts, including extractor plugins, mise and detached rebuilds, runs with no
 askpass program and no git terminal prompt: `GIT_TERMINAL_PROMPT=0`, an empty
 `GIT_ASKPASS` and `SSH_ASKPASS_REQUIRE=never`. ssh itself may still ask on
 the terminal a cartographer process is attached to (a passphrase or host
-key, for a fetch your git config sends over ssh); that includes an MCP
-server's background rebuilds, which share the agent's terminal. Credentials
-come from the machine's own git credential helpers (`gh auth setup-git`, a keychain helper)
+key, for a fetch your git config sends over ssh). On macOS and Linux,
+automatic rebuilds, whether a command, an MCP server or `serve` started
+them, run as detached processes in their own session, with no terminal: they
+never prompt in the agent's terminal, and they finish even after the process
+that started them exits. Credentials come from the machine's own git credential helpers (`gh auth setup-git`, a keychain helper)
 or a token. A fetch they can't answer fails, and shows as a failed cycle in
 `status` and `project list`; it never opens a dialog. Two things are outside
 this promise: a credential helper that opens a browser on its own, and a

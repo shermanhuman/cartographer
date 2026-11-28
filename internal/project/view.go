@@ -155,7 +155,11 @@ func work(st *fresh.State) string {
 		parts = append(parts, fmt.Sprintf("%d uncommitted", n))
 	}
 	if n := len(st.Changed); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d files differ from the map", n))
+		if n == 1 {
+			parts = append(parts, "1 file differs from the map")
+		} else {
+			parts = append(parts, fmt.Sprintf("%d files differ from the map", n))
+		}
 	}
 	return strings.Join(parts, ", ")
 }
