@@ -530,5 +530,12 @@ func TestRelativeLocalWorkspaceIsSkippedWithAWarning(t *testing.T) {
 	if st := cli(t, db, "status", "--no-pull"); !strings.Contains(st, "current ("+repo+")") {
 		t.Errorf("[checkouts] ignored:\n%s", st)
 	}
+	var warn bytes.Buffer
+	old := errOut
+	errOut = &warn
+	t.Cleanup(func() { errOut = old })
 	cli(t, "", "workspace", "add", "acme/map")
+	if !strings.Contains(warn.String(), "edit "+cfg) {
+		t.Errorf("workspace add printed no config warning: %q", warn.String())
+	}
 }
