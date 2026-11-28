@@ -1,0 +1,23 @@
+/* JetBrains Mono NL (SIL Open Font License 1.1, see OFL-JetBrainsMono.txt), self-hosted.
+   NL: the build with no ligatures, so code shows exactly what to type (-> stays ->). */
+@font-face {
+  font-family: "JetBrains Mono NL";
+  src: url("JetBrainsMonoNL-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono NL";
+  src: url("JetBrainsMonoNL-Italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono NL";
+  src: url("JetBrainsMonoNL-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
