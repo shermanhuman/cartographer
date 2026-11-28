@@ -301,7 +301,7 @@ func TestUnrelatedDirAndWorktreeSameMap(t *testing.T) {
 	if _, id2 := x.mapped(); id2 != id || x.snapshots() != 1 {
 		t.Fatalf("map id %s -> %s (%d snapshots)", id, id2, x.snapshots())
 	}
-	if !strings.Contains(r.header, "your checkout: wt-branch, 1 uncommitted, 1 files differ from the map") {
+	if !strings.Contains(r.header, "your checkout: wt-branch, 1 uncommitted, 1 file differs from the map") {
 		t.Errorf("worktree header: %s", r.header)
 	}
 	plain := x.command(t.TempDir())

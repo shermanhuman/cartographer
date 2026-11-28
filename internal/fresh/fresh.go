@@ -397,11 +397,11 @@ func (r *Report) Summary() string {
 	for _, s := range r.Repos {
 		switch {
 		case s.Behind > 0 && len(s.Changed) > 0:
-			parts = append(parts, fmt.Sprintf("%s %d commits behind, %d files changed", s.Name, s.Behind, len(s.Changed)))
+			parts = append(parts, fmt.Sprintf("%s %s behind, %s changed", s.Name, count(s.Behind, "commit"), count(len(s.Changed), "file")))
 		case s.Behind > 0:
-			parts = append(parts, fmt.Sprintf("%s %d commits behind", s.Name, s.Behind))
+			parts = append(parts, fmt.Sprintf("%s %s behind", s.Name, count(s.Behind, "commit")))
 		case len(s.Changed) > 0:
-			parts = append(parts, fmt.Sprintf("%s %d files changed locally", s.Name, len(s.Changed)))
+			parts = append(parts, fmt.Sprintf("%s %s changed locally", s.Name, count(len(s.Changed), "file")))
 		}
 	}
 	if r.Rebuild != "" {
@@ -427,11 +427,19 @@ func (r *Report) Lines() []string {
 		case s.Behind == 0 && len(s.Changed) == 0:
 			out = append(out, fmt.Sprintf("%s@%s: current (%s)", s.Name, rev, s.Path))
 		default:
-			out = append(out, fmt.Sprintf("%s@%s: %d commits behind, %d files changed ⚠ (%s)", s.Name, rev, s.Behind, len(s.Changed), s.Path))
+			out = append(out, fmt.Sprintf("%s@%s: %s behind, %s changed ⚠ (%s)", s.Name, rev, count(s.Behind, "commit"), count(len(s.Changed), "file"), s.Path))
 		}
 	}
 	if r.Rebuild != "" {
 		out = append(out, r.Rebuild)
 	}
 	return out
+}
+
+// count is "1 commit", "2 commits": n and noun, plural unless n is 1.
+func count(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }

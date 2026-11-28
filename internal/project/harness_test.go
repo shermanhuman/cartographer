@@ -139,6 +139,7 @@ func (x *h) fakeElixir() string {
 	return `#!/bin/sh
 echo run >> '` + filepath.Join(x.dir, "elixir.count") + `'
 echo "PATH=$PATH" >> '` + filepath.Join(x.dir, "elixir.env") + `'
+echo "TMPDIR=$TMPDIR" >> '` + filepath.Join(x.dir, "elixir.env") + `'
 shift
 while [ $# -gt 0 ]; do
   case $1 in
