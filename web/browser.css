@@ -566,7 +566,10 @@
   line-height: 1.6;
 }
 .explanation small {
+  display: block;
   color: var(--warning);
+  font-size: var(--type-eyebrow-font-size);
+  line-height: 1.5;
 }
 .business-step {
   padding: var(--space-3) 0;

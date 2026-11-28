@@ -16,7 +16,7 @@ export function setJourneys(list) {
     if (a?.kind !== 'journey' || !a.id || reserved.has(a.id)) continue;
     const raw = a.steps?.length ? a.steps : [{id: a.id, title: a.title, body: a.body, cites: a.cites, status: a.status, reasons: a.reasons}];
     const steps = raw.map(s => ({
-      id: s.id, title: s.title || s.id, body: s.body || '', cites: strings(s.cites), code: strings(s.cites),
+      id: s.id, title: s.title || s.id, body: s.body || '', cites: strings(s.cites), code: [...new Set(strings(s.cites).map(c => c.split('|')[0]))],
       status: s.status || 'unreviewed', reasons: strings(s.reasons),
       group: text(s.group), owner: text(s.owner), mode: text(s.mode), boundary: text(s.boundary), outcome: text(s.outcome),
       unknown: text(s.unknown), risks: array(s.risks).map(risk).filter(r => r.title || r.body), tests: array(s.tests).map(test).filter(t => t.label || t.file),
