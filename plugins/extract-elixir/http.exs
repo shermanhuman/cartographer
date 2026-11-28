@@ -71,7 +71,7 @@ defmodule Cartographer.ElixirHTTP do
              true <- c.kind in ["remote", "local", "import", "capture"],
              fid when fid != nil <- lookup(defs, module, c.name, c.arity),
              %{} = carrier <- carriers[fid],
-             false <- MapSet.member?(pass, {c.from, c.line, c.name, c.arity}) do
+             false <- MapSet.member?(pass, {c.from, c.line, Map.get(c, :column), c.name, c.arity}) do
           case origin(c, carrier) do
             {:ok, path, method} ->
               {base, path} = with_base(bases, carrier.fid, carrier.module, path)
@@ -658,7 +658,12 @@ defmodule Cartographer.ElixirHTTP do
       %{
         st
         | carrier: MapSet.union(st.carrier, passed),
-          pass: [{st.from, Keyword.get(meta, :line, 1), name, arity} | st.pass],
+          # Keyed by line and column: a literal call on the same line as
+          # this one is still a reference.
+          pass: [
+            {st.from, Keyword.get(meta, :line, 1), Keyword.get(meta, :column), name, arity}
+            | st.pass
+          ],
           evidence: [{:fid, fid} | st.evidence]
       }
     end
