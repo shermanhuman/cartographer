@@ -454,3 +454,36 @@ func TestExplainStatusCoverage(t *testing.T) {
 		t.Errorf("show:\n%s", out)
 	}
 }
+
+// The cartographer:explain skill's commands are ones this binary takes:
+// each `cartographer explain` line names a subcommand and flags explain
+// accepts.
+func TestExplainSkillCommandsExist(t *testing.T) {
+	raw, err := os.ReadFile("../../agent-plugin/skills/explain/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flagsOK := map[string]bool{}
+	for _, f := range strings.Fields(commandFlags["explain"]) {
+		flagsOK[f] = true
+	}
+	n := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		for _, cmd := range strings.Split(line, "cartographer explain ")[1:] {
+			n++
+			fields := strings.Fields(strings.Trim(cmd, "`"))
+			if len(fields) == 0 || (fields[0] != "todo" && fields[0] != "add" && fields[0] != "list") {
+				t.Errorf("unknown subcommand in %q", line)
+				continue
+			}
+			for _, f := range fields {
+				if name, ok := strings.CutPrefix(strings.Trim(f, "`"), "--"); ok && !flagsOK[name] {
+					t.Errorf("explain takes no --%s (%q)", name, line)
+				}
+			}
+		}
+	}
+	if n < 3 {
+		t.Fatalf("found %d explain commands in the skill", n)
+	}
+}
