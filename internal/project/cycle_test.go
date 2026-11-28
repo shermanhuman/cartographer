@@ -495,3 +495,56 @@ func TestPrefixPinsResolveToTheInstalledVersion(t *testing.T) {
 		t.Errorf("manifest sales/elixir = %q, want 1.19.6", m.Tools["sales/elixir"])
 	}
 }
+
+// #33: the project builder gives extractor plugins TMPDIR in the build's
+// own scratch, removed with it, never the caller's TMPDIR.
+func TestPluginTMPDIRIsBuildScratch(t *testing.T) {
+	x := newH(t)
+	outer := filepath.Join(x.dir, "outer-tmp")
+	os.MkdirAll(outer, 0o755)
+	t.Setenv("TMPDIR", outer)
+	_, sales, _ := x.world()
+	x.register(sales)
+	if res, err := x.runner().Cycle(context.Background(), "shop", true); err != nil || !res.Imported {
+		t.Fatalf("%+v %v", res, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(x.dir, "elixir.env"))
+	var dirs []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if d, ok := strings.CutPrefix(l, "TMPDIR="); ok {
+			dirs = append(dirs, d)
+		}
+	}
+	if len(dirs) == 0 {
+		t.Fatalf("the plugin saw no TMPDIR:\n%s", b)
+	}
+	for _, d := range dirs {
+		if d == "" || d == outer || strings.HasPrefix(d, outer+"/") {
+			t.Errorf("plugin TMPDIR %q, want the build's scratch", d)
+		}
+		if _, err := os.Stat(d); !os.IsNotExist(err) {
+			t.Errorf("plugin TMPDIR %q outlived the build: %v", d, err)
+		}
+	}
+}
+
+// #33 (R2-n18): from schema 5 on, `project add --db <data>/carto.db` (the
+// older schema's default file) records this schema's file, so the first
+// cycle builds into it instead of raising ErrWrongStore in a loop.
+func TestAddRecordsCurrentDefaultStore(t *testing.T) {
+	x := newH(t)
+	data := filepath.Join(x.dir, "data")
+	os.MkdirAll(data, 0o755)
+	t.Setenv("CARTOGRAPHER_DATA", data)
+	defer store.SetSchemaVersionForTest(5)()
+	_, sales, _ := x.world()
+	r := x.runner()
+	r.DB = filepath.Join(data, "carto.db")
+	plan, err := r.Plan(context.Background(), sales)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(data, "carto-v5.db"); plan.Reg.Store != want {
+		t.Errorf("recorded store %s, want %s", plan.Reg.Store, want)
+	}
+}
