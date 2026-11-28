@@ -33,7 +33,7 @@ var commandFlags = map[string]string{
 	"init": "", "build": "db workspace out plugins import local background fetch fetch-only ref", "publish": "workspace", "review": "db snapshot workspace",
 	"validate-facts": "", "plugins-dir": "", "version": "",
 	"extract": "lang repo root revision rust-build-scripts cargo-target-dir",
-	"project": "db plugins yes project anchor", "refresh": "db plugins head from background",
+	"project": "db plugins yes move project anchor", "refresh": "db plugins head from background",
 }
 
 // jsonCommands are the queries that --format json applies to.
