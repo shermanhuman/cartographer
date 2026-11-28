@@ -26,7 +26,6 @@ import (
 // rebuild child (replaced in tests).
 var selfExe = os.Executable
 
-
 // rebuildEnabled: local rebuilds are on unless --no-rebuild,
 // $CARTOGRAPHER_NO_REBUILD or `auto_rebuild = false` in the user config.
 // A config that doesn't load turns them off; entries Load dropped are
