@@ -24,6 +24,11 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: Vet
         run: go vet ./...
+      # The map UI takes its colours, type, spacing and radii from the
+      # vendored Mapleset tokens (web/brand/); brandkit (pinned in .mise.toml)
+      # fails on raw colours, raw font sizes, shadows and stray icons.
+      - name: Brand lint
+        run: brandkit lint web/*.css web/index.html --config web/brand/lint.json
       - name: Go tests
         run: go test ./...
       # The indexer tests (Go's GOOS pin, Rust's fresh index) skip without

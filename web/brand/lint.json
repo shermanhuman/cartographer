@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "brand": "Mapleset",
+  "fonts": ["Manrope", "JetBrains Mono NL", "system-ui", "-apple-system", "Segoe UI", "sans-serif", "ui-monospace", "SF Mono", "Cascadia Mono", "monospace"],
+  "shadows": "none",
+  "iconSet": "lucide",
+  "iconPrefix": "lucide-",
+  "opacityMin": 70
+}

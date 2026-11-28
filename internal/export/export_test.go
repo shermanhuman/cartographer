@@ -139,6 +139,27 @@ func pdfPages(t *testing.T, b []byte) int {
 	return r.NumPage()
 }
 
+// The overview's heuristic edge is drawn in a color-mix() token; the
+// downloaded SVG must carry it as plain sRGB, which every SVG renderer draws
+// (librsvg draws no line for oklab()).
+func TestExportSVGColoursAreSRGB(t *testing.T) {
+	needChrome(t)
+	_, h := setup(t)
+	out, err := Run(context.Background(), h, "view=home", Options{Format: "svg", Mode: "snippet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg := string(out)
+	if !strings.Contains(svg, `class="p-heuristic"`) {
+		t.Fatalf("overview SVG has no heuristic edge to check:\n%s", svg)
+	}
+	for _, bad := range []string{"oklab(", "oklch(", "color(", "color-mix(", "var(--"} {
+		if strings.Contains(svg, bad) {
+			t.Errorf("SVG carries %q, which standalone renderers don't draw", bad)
+		}
+	}
+}
+
 func TestExportPDF(t *testing.T) {
 	needChrome(t)
 	q, h := setup(t)
