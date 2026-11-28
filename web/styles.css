@@ -441,8 +441,10 @@ h1 {
   inset: 0;
   overflow: visible;
   pointer-events: none;
-  /* Above the cards, so edge labels (with their halo) never clip under one;
-     the paths run between cards, not across them. */
+}
+/* Edge labels sit in their own layer above the cards, so a label (with its
+   halo) never clips under one; the paths stay below. */
+.edge-labels {
   z-index: 1;
 }
 .edges path {

@@ -42,23 +42,24 @@ function inlineStyles(source, clone) {
 // nodes: [{x, y, label, meta, path, badge, full, focused}] in stage space.
 export function exportSVG(args) { return paper(() => drawSVG(args)); }
 
-function drawSVG({edges, nodes, width, height, title, subtitle, footer}) {
+function drawSVG({edges, labels, nodes, width, height, title, subtitle, footer}) {
   const cs = getComputedStyle(document.documentElement);
   const c = {bg: token(cs, '--bg'), card: token(cs, '--surface-raised'), border: token(cs, '--border'), focus: token(cs, '--link'), text: token(cs, '--text'), muted: token(cs, '--text-muted')};
   const FONT = attr(token(cs, '--font-sans'));
   const top = 54, bottom = footer ? 34 : 8, W = Math.max(width, 640), H = height + top + bottom;
-  let edgeMarkup = '';
-  if (edges) {
-    const clone = edges.cloneNode(true);
-    inlineStyles(edges, clone);
+  const inline = svg => {
+    if (!svg) return '';
+    const clone = svg.cloneNode(true);
+    inlineStyles(svg, clone);
     const xs = new XMLSerializer();
-    edgeMarkup = [...clone.childNodes].map(n => xs.serializeToString(n)).join('');
-  }
+    return [...clone.childNodes].map(n => xs.serializeToString(n)).join('');
+  };
+  const edgeMarkup = inline(edges), labelMarkup = inline(labels);
   const node = n => `<g transform="translate(${n.x},${n.y})"><title>${esc(n.full)}</title><rect width="235" height="126" rx="8" fill="${c.card}" stroke="${n.focused ? c.focus : c.border}" stroke-width="${n.focused ? 2 : 1}"/><text x="15" y="30" font-size="13" font-weight="600" fill="${c.text}">${esc(trunc(n.label, 30))}</text><text x="15" y="50" font-size="9" fill="${c.muted}">${esc(trunc(n.meta, 44))}</text>${n.path ? `<text x="15" y="66" font-size="9" fill="${c.muted}">${esc(trunc(n.path, 44))}</text>` : ''}<text x="15" y="110" font-size="9" fill="${c.muted}">${esc(trunc(n.badge, 40))}</text></g>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="${FONT}" role="img" aria-label="${esc(title)}">`
     + `<rect width="${W}" height="${H}" fill="${c.bg}"/>`
     + `<text x="20" y="26" font-size="15" font-weight="600" fill="${c.text}">${esc(title)}</text>`
     + (subtitle ? `<text x="20" y="44" font-size="10" fill="${c.muted}">${esc(trunc(subtitle, 160))}</text>` : '')
-    + `<g transform="translate(0,${top})">${nodes.map(node).join('')}${edgeMarkup}</g>`
+    + `<g transform="translate(0,${top})">${edgeMarkup}${nodes.map(node).join('')}${labelMarkup}</g>`
     + (footer ? `<text x="20" y="${H - 12}" font-size="9" fill="${c.muted}" class="export-footer-text">${esc(footer)}</text>` : '') + '</svg>';
 }
