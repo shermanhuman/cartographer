@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -15,20 +16,22 @@ import (
 	"time"
 
 	"github.com/shermanhuman/cartographer/internal/rebuild"
+	"github.com/shermanhuman/cartographer/internal/store"
 )
 
-// SIGTERM to `cartographer mcp` mid-rebuild cancels the rebuild and waits
-// for its cleanup: lock and scratch are gone, the plugin's grandchild is
-// dead, and nothing is recorded as a failure.
-func TestMCPSignalCleansUpARunningRebuild(t *testing.T) {
+// SIGTERM to `cartographer mcp` mid-rebuild ends the server at once and
+// leaves the rebuild, a detached child, to finish and import (#8).
+func TestMCPSignalLeavesRebuildRunning(t *testing.T) {
 	_, repo, ws := localWorkspace(t)
 	db := filepath.Join(t.TempDir(), "carto.db")
 	cli(t, db, "build", "--local", "--import", "--workspace", ws)
 	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "ahead")
-	gpid := filepath.Join(t.TempDir(), "grandchild")
+	head := gitIn(t, repo, "rev-parse", "HEAD")
+	started := filepath.Join(t.TempDir(), "started")
 	toml, _ := os.ReadFile(filepath.Join(ws, "cartographer.toml"))
-	os.WriteFile(filepath.Join(ws, "cartographer.toml"), bytes.Replace(toml, []byte(`["cat", "`), []byte(`["sh", "-c", "sleep 600 & echo $! > '`+gpid+`'; wait", "`), 1), 0o644)
+	os.WriteFile(filepath.Join(ws, "cartographer.toml"), bytes.Replace(toml, []byte(`["cat", "`), []byte(`["sh", "-c", "touch '`+started+`'; sleep 3; cat \"$0\"", "`), 1), 0o644)
 	register(t, ws)
+	realChild(t)
 
 	self, _ := os.Executable()
 	cmd := exec.Command(self, "mcp", "--db", db, "--no-pull")
@@ -41,46 +44,44 @@ func TestMCPSignalCleansUpARunningRebuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cmd.Process.Kill()
+	begun := time.Now()
 	io.WriteString(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"map_status","arguments":{}}}
 `)
-	var pid int
-	for deadline := time.Now().Add(20 * time.Second); pid == 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		b, _ := os.ReadFile(gpid)
-		pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
 	}
-	if pid == 0 {
+	if _, err := os.Stat(started); err != nil {
 		t.Fatalf("the rebuild's plugin never started; stderr:\n%s", stderr.String())
 	}
 	d := rebuild.Dir{Path: filepath.Dir(db)}
-	if _, running := d.Running("mini"); !running {
-		t.Fatal("no lock while the plugin runs")
-	}
 	cmd.Process.Signal(syscall.SIGTERM)
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	select {
 	case <-exited:
-	case <-time.After(15 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatalf("mcp did not exit after SIGTERM; stderr:\n%s", stderr.String())
 	}
-	if _, running := d.Running("mini"); running {
-		t.Error("lock left behind")
+	if _, running := d.Running("mini"); !running {
+		t.Fatal("the rebuild stopped with the server")
 	}
-	if m := scratch(d); len(m) != 0 {
-		t.Errorf("scratch left behind: %v", m)
+	settle(t, d, "mini", begun)
+	if st := d.Status("mini"); st != "" {
+		t.Fatalf("the rebuild failed after the server exited: %s", st)
 	}
-	if !d.Due("mini") || d.Status("mini") != "" {
-		t.Errorf("the cancelled rebuild was recorded: %q", d.Status("mini"))
+	s, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if syscall.Kill(pid, 0) != nil {
-			return
-		}
+	defer s.Close()
+	t.Chdir(repo)
+	if _, rep, err := newSession(&common{db: db}, s, nil).Query(context.Background()); err != nil || rep == nil || len(rep.Repos) == 0 || rep.Repos[0].Revision != head {
+		t.Errorf("no snapshot of the new commit: %v %+v", err, rep)
 	}
-	syscall.Kill(pid, syscall.SIGKILL)
-	t.Errorf("the plugin's grandchild %d survived", pid)
 }
 
 // A second Ctrl-C exits at once and takes the plugins with it: their

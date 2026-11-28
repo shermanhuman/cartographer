@@ -12,12 +12,10 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/shermanhuman/cartographer/internal/bundle"
 	"github.com/shermanhuman/cartographer/internal/project"
 	"github.com/shermanhuman/cartographer/internal/rebuild"
-	"github.com/shermanhuman/cartographer/internal/session"
 	"github.com/shermanhuman/cartographer/internal/store"
 	"github.com/shermanhuman/cartographer/internal/userconfig"
 	"github.com/shermanhuman/cartographer/internal/workspace"
@@ -27,10 +25,6 @@ import (
 // selfExe locates the binary a one-shot command re-runs as the detached
 // rebuild child (replaced in tests).
 var selfExe = os.Executable
-
-// shutdownWait bounds how long mcp/serve wait on exit for a cancelled
-// rebuild to clean up.
-var shutdownWait = 10 * time.Second
 
 // rebuildEnabled: local rebuilds are on unless --no-rebuild,
 // $CARTOGRAPHER_NO_REBUILD or `auto_rebuild = false` in the user config.
@@ -99,7 +93,7 @@ func withSignals(ctx context.Context) (context.Context, context.CancelFunc) {
 	}
 }
 
-// spawnRebuild is the Session.Rebuild of a one-shot command: it starts
+// spawnRebuild is the Session.Rebuild of every command: it starts
 // `cartographer build --local --import --background` detached and returns
 // at once. The child takes the lock, opens the log and records the outcome
 // itself, so two commands racing here build once and never share a log. A
@@ -129,7 +123,10 @@ func spawnRebuild(c *common, log io.Writer) func(ws, dir string) {
 			if err := cmd.Start(); err != nil {
 				return err
 			}
-			return cmd.Process.Release()
+			// Reap it when it exits: a long-lived server (mcp, serve) would
+			// otherwise keep a zombie whose pid still looks alive to the lock.
+			go cmd.Wait()
+			return nil
 		}()
 		if err != nil {
 			err = fmt.Errorf("could not start the rebuild: %w", err)
@@ -139,42 +136,6 @@ func spawnRebuild(c *common, log io.Writer) func(ws, dir string) {
 			}
 		}
 	}
-}
-
-// backgroundRebuild returns the Session.Rebuild of a long-lived process
-// (mcp, serve), which builds in a goroutine bounded by rebuild.Timeout and
-// by ctx, importing into the open store; the session forgets its cached
-// choice when a new snapshot lands. wait, called after ctx is cancelled on
-// shutdown, lets a running build stop and release its lock and scratch.
-func backgroundRebuild(ctx context.Context, c *common, sess *session.Session, s *store.Store) (start func(ws, dir string), wait func()) {
-	var wg sync.WaitGroup
-	start = func(ws, dir string) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			cc := *c
-			cc.local, cc.doImport, cc.background, cc.workspace, cc.out = true, true, true, dir, ""
-			err := localBuild(ctx, io.Discard, &cc, s)
-			switch {
-			case errors.Is(err, rebuild.ErrRunning), errors.Is(err, rebuild.ErrLost), errors.Is(err, context.Canceled):
-			case err != nil:
-				if sess.Log != nil {
-					fmt.Fprintf(sess.Log, "cartographer: local rebuild of %s failed (log: %s): %v\n", ws, rebuild.Dir{Path: filepath.Dir(c.db)}.LogPath(ws), err)
-				}
-			default:
-				sess.Forget()
-			}
-		}()
-	}
-	wait = func() {
-		done := make(chan struct{})
-		go func() { wg.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(shutdownWait):
-		}
-	}
-	return start, wait
 }
 
 // localBuild is `build --local`: every checkout at its HEAD (no fetch, no
