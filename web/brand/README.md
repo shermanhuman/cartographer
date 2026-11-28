@@ -19,6 +19,9 @@ Nothing else from the brand package is copied. The UI doesn't use DaisyUI, so
 `lint.json` is cartographer's own config for `brandkit lint` (CI runs it over
 `web/*.css` and `web/index.html`): the brand's fonts, no shadows, Lucide icons.
 `web/scripts/brand_contract.test.js` checks the JavaScript for raw colours.
+Neither guards spacing or radius: brandkit lint accepts raw `padding: 7px` or
+`border-radius: 5px`, so keep to `var(--space-*)` and `var(--radius-*)` by
+review.
 
 To update: fetch each file above from the new tag, for example
 `gh api 'repos/shermanhuman/mapleset-brand/contents/export/ui/tokens.css?ref=<tag>' --jq .content | base64 -d > tokens.css`,
