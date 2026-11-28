@@ -109,6 +109,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/files", a.with(func(r *http.Request, q *query.Q) (any, error) { return files(r.Context(), q) }))
 	mux.HandleFunc("GET /api/schema", a.with(func(r *http.Request, q *query.Q) (any, error) { return schemaIndex(r.Context(), q) }))
 	mux.HandleFunc("GET /api/annotations", a.with(func(r *http.Request, q *query.Q) (any, error) { return annotations(r.Context(), q) }))
+	mux.HandleFunc("GET /api/start", a.with(func(r *http.Request, q *query.Q) (any, error) { return start(r.Context(), q) }))
 	mux.HandleFunc("GET /api/status", a.with(a.status))
 	mux.HandleFunc("GET /api/entity/{id...}", a.with(func(r *http.Request, q *query.Q) (any, error) {
 		return entity(r.Context(), q, r.PathValue("id"))

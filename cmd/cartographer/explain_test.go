@@ -408,3 +408,49 @@ func TestExplainDomainNeedsStepsAndCites(t *testing.T) {
 		t.Errorf("todo domains %v after one was written", got)
 	}
 }
+
+// snapshotWith writes snapshot id with the worktrees' explanation files
+// as a build copies them (annotations/<repo>/generated/), and imports it.
+func (x *explainWorld) snapshotWith(id string) {
+	x.t.Helper()
+	dir := twoRepoSnapshot(x.t, id, "o1")
+	for repo, wt := range map[string]string{"shop": x.shop, "engine": x.engine} {
+		files, _ := filepath.Glob(filepath.Join(wt, ".cartographer/annotations/generated/*.json"))
+		for _, f := range files {
+			b, _ := os.ReadFile(f)
+			p := filepath.Join(dir, "annotations", repo, "generated", filepath.Base(f))
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			os.WriteFile(p, b, 0o644)
+		}
+	}
+	cli(x.t, x.db, "import", dir)
+}
+
+// What add writes is what the map reads: status counts it, a coverage
+// percentage where entry points are routes and handlers and a tour count
+// where they are only candidates (step 5), and map_entity shows it.
+func TestExplainStatusCoverage(t *testing.T) {
+	x := newExplainWorld(t)
+	fps := allFingerprints(x.todo())
+	x.mustAdd(fps, x.shop, summaryOf(sOrders), summaryOf(route),
+		tour(route, []string{route}, []string{sCtrl + ".create/2"}, []string{sOrders + ".create/2"}),
+		area("shop", "orders", "ctx:shop:Shop.Orders", "ctx:shop:Shop.Billing"),
+		area("shop", "web", "ctx:shop:ShopWeb.OrderController", "ctx:shop:ShopWeb.OrderLive"),
+		area("shop", "tests", "ctx:shop:Shop.OrdersTest"),
+		domain(flow("Customer places an order", step("Fills the order form", route, handler))))
+	x.mustAdd(fps, x.engine, tour(eRender+".main/0", []string{eRender + ".main/0"}, []string{eRender + ".draw/1"}))
+	x.snapshotWith("snapshot-s3")
+	out := cli(t, x.db, "status", "two")
+	for _, want := range []string{
+		"explained: 8 explanations · 0 stale · business view 1 domains, 1 flows",
+		"shop                       areas 3 (5/5 contexts) · modules with a summary 1/4 (25%) · entry points in a tour 1/2 (50%) · stale 0",
+		"engine                     areas 0 (0/1 contexts) · modules with a summary 0/1 (0%) · tours 1 (no routes or event handlers) · stale 0",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+	if out := cli(t, x.db, "show", sOrders, "--snapshot", "snapshot-s3"); !strings.Contains(out, "summary: Does "+sOrders+".") {
+		t.Errorf("show:\n%s", out)
+	}
+}

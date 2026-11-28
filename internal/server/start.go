@@ -1,0 +1,69 @@
+package server
+
+import (
+	"context"
+
+	"github.com/shermanhuman/cartographer/internal/query"
+)
+
+// start is GET /api/start: what a Start here page shows for the snapshot.
+// Each repo's areas (its contexts stand in, marked stand_in, until it has
+// some), the tours and the business view's domains, each with its status
+// (generated, or generated · stale when its code changed), and the
+// explanation coverage `status` prints.
+func start(ctx context.Context, q *query.Q) (any, error) {
+	all, err := q.Explanations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cov, err := q.Explained(ctx)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := q.S.Repos(ctx, q.Snapshot)
+	if err != nil {
+		return nil, err
+	}
+	areas := map[string][]obj{}
+	tours, domains := []obj{}, []obj{}
+	for _, e := range all {
+		switch e.Kind {
+		case "area":
+			repo := q.RepoOf(ctx, e.About)
+			areas[repo] = append(areas[repo], obj{"id": e.About, "title": e.Title, "summary": e.Summary, "members": nonNil(e.Members), "status": e.Status, "stand_in": false})
+		case "journey":
+			if e.Draft {
+				tours = append(tours, obj{"id": e.ID, "annotation": e.ID, "title": e.Title, "summary": e.Summary, "about": e.About, "repo": q.RepoOf(ctx, e.About), "steps": len(e.Steps), "status": e.Status})
+			}
+		case "domain":
+			flows := []obj{}
+			for _, f := range e.Steps {
+				flows = append(flows, obj{"id": f.ID, "title": f.Title, "steps": len(f.Steps)})
+			}
+			domains = append(domains, obj{"id": e.ID, "annotation": e.ID, "title": e.Title, "summary": e.Summary, "flows": flows, "status": e.Status})
+		}
+	}
+	outRepos := []obj{}
+	for _, r := range repos {
+		list := areas[r.Name]
+		if len(list) == 0 {
+			rows, err := q.S.DB.QueryContext(ctx, `SELECT c.id, c.name, (SELECT count(*) FROM modules m WHERE m.snapshot_id = c.snapshot_id AND m.context = c.id)
+			  FROM contexts c WHERE c.snapshot_id = ? AND c.repo = ? ORDER BY c.id`, q.Snapshot, r.Name)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var id, name string
+				var n int
+				if err := rows.Scan(&id, &name, &n); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				list = append(list, obj{"id": id, "title": name, "summary": "", "members": []string{id}, "modules": n, "status": "", "stand_in": true})
+			}
+			rows.Close()
+		}
+		outRepos = append(outRepos, obj{"name": r.Name, "revision": r.Revision, "areas": nonNil(list)})
+	}
+	return obj{"snapshot": q.Snapshot, "repos": outRepos, "tours": tours, "domains": domains, "coverage": cov}, nil
+}
