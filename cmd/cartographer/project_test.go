@@ -70,6 +70,19 @@ func TestProjectCommands(t *testing.T) {
 	if out := cli(t, db, "project", "add", co, "--yes"); !strings.Contains(out, "project solo is already registered") {
 		t.Errorf("add over a registration says nothing:\n%s", out)
 	}
+	// #34: another --db must not silently move the registration.
+	other := filepath.Join(t.TempDir(), "other.db")
+	if err := run(context.Background(), []string{"project", "add", co, "--yes", "--db", other}, &buf); err == nil || !strings.Contains(err.Error(), "Pass --move") {
+		t.Errorf("add against another store without --move: %v", err)
+	}
+	if reg, err := project.Load(project.StateDir(), "solo"); err != nil || reg.Store != store.Resolve(db) {
+		t.Fatalf("refused add changed the registration: %+v %v", reg, err)
+	}
+	cli(t, other, "project", "add", co, "--yes", "--move")
+	if reg, err := project.Load(project.StateDir(), "solo"); err != nil || reg.Store != store.Resolve(other) {
+		t.Fatalf("--move didn't move it: %+v %v", reg, err)
+	}
+	cli(t, db, "project", "add", co, "--yes", "--move")
 	if out := cli(t, db, "project", "list"); !strings.Contains(out, "solo (anchor acme/solo)") || !strings.Contains(out, "never built") {
 		t.Errorf("list:\n%s", out)
 	}

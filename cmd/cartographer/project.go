@@ -472,6 +472,9 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 		}
 		reg := plan.Reg
 		if old, err := project.Load(sd, reg.Name); err == nil {
+			if old.Store != store.Resolve(reg.Store) && !c.move {
+				return fmt.Errorf("project %s is registered against store %s, not %s; registering here would move its rebuilds and status to the new store. Pass --move to move it, or set CARTOGRAPHER_STATE to a scratch directory to build a separate map", reg.Name, old.Store, store.Resolve(reg.Store))
+			}
 			fmt.Fprintf(w, "project %s is already registered (anchor %s, store %s); registering replaces it\n", reg.Name, old.Anchor, old.Store)
 		}
 		fmt.Fprintf(w, "project %s, anchor %s:\n", reg.Name, reg.Anchor)

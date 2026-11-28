@@ -67,7 +67,7 @@ UI:
   serve [--port 7878] [--open]  browse the map at http://127.0.0.1:7878 (loopback only)
 
 Projects (each repo's .cartographer/repo.toml, read from its fetched default branch):
-  project add <member checkout | owner/name> [--yes]
+  project add <member checkout | owner/name> [--yes] [--move]
                               register a project: fetch it, list its members and their checkouts
   project remove <name>       unregister it and delete its maps
   project list                registered projects, members, checkouts and last cycle
@@ -153,7 +153,7 @@ type common struct {
 	around, context, table, annotation, outFile string
 	lang, repo, root, revision, cargoTargetDir  string
 	rustBuildScripts                            bool
-	yes, head                                   bool
+	yes, head, move                             bool
 	from, projectName, anchor                   string
 }
 
@@ -223,6 +223,7 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.rustBuildScripts, "rust-build-scripts", true, "extract: run Rust build scripts and proc macros")
 	fs.StringVar(&c.cargoTargetDir, "cargo-target-dir", "", "extract: cargo's target directory for Rust (default: a throwaway one)")
 	fs.BoolVar(&c.yes, "yes", false, "project add: register without asking")
+	fs.BoolVar(&c.move, "move", false, "project add: move a registered project to another --db store")
 	fs.BoolVar(&c.head, "head", false, "refresh: build the working copies as they are (with --from and its own --db)")
 	fs.StringVar(&c.from, "from", "", "refresh --head: a member checkout of the project to build")
 	fs.StringVar(&c.projectName, "project", "", "project init: the project the repo belongs to")
