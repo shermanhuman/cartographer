@@ -383,6 +383,8 @@ func TestProjectBuildsOnlyIntoItsStore(t *testing.T) {
 	var wrong *project.ErrWrongStore
 	if _, err := hr.Cycle(context.Background(), "shop", true); !errors.As(err, &wrong) {
 		t.Errorf("a main cycle into the scratch store: %v", err)
+	} else if !strings.Contains(err.Error(), "`cartographer project add acme/admin --db ") || !strings.Contains(err.Error(), " --move`") {
+		t.Errorf("the advice must name a runnable command: %v", err)
 	}
 	if _, ok, _ := hs.Newest(context.Background(), "shop", "main"); ok {
 		t.Error("a main map was built into the scratch store")

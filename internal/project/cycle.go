@@ -111,13 +111,13 @@ var hookLocked = func() {}
 
 // ErrWrongStore is a main cycle asked to build into a store other than the
 // one its project was registered with.
-type ErrWrongStore struct{ Project, Store, DB string }
+type ErrWrongStore struct{ Project, Anchor, Store, DB string }
 
 func (e *ErrWrongStore) Error() string {
 	if e.Store == "" {
 		return fmt.Sprintf("project %s records no store: run `cartographer project add` for it again", e.Project)
 	}
-	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `project add --db %s --move` to move it", e.Project, e.Store, e.DB, e.Store, e.DB)
+	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `cartographer project add %s --db %s --move` to move it", e.Project, e.Store, e.DB, e.Store, e.Anchor, e.DB)
 }
 
 func (r *Runner) cycle(ctx context.Context, name string, force bool) (Result, error) {
@@ -127,7 +127,7 @@ func (r *Runner) cycle(ctx context.Context, name string, force bool) (Result, er
 	if reg, err := Load(r.StateDir, name); errors.Is(err, os.ErrNotExist) {
 		return Result{}, fmt.Errorf("project %s is not registered", name)
 	} else if err == nil && !reg.InStore(r.DB) {
-		return Result{}, &ErrWrongStore{Project: name, Store: reg.Store, DB: r.DB}
+		return Result{}, &ErrWrongStore{Project: name, Anchor: reg.Anchor, Store: reg.Store, DB: r.DB}
 	}
 	now := r.now().UTC()
 	st, err := LoadState(r.StateDir, name)
