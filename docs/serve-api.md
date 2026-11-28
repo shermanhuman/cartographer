@@ -91,3 +91,7 @@ What a project's Start here page shows, for the chosen snapshot (`?project=` or 
 - **`status`:** `generated`, or `generated · stale` when the code it was written against changed (show ⚠).
 - **`coverage`:** the numbers `cartographer status` prints. Where a repo's entry points are only candidates (no routes or event handlers), `candidates` is true: show its tour count, not a percentage.
 - Generated items also come back from `/api/annotations` (tours as draft journeys, domains with nested steps), each step with the item's own status and reasons, but never as catalog nodes or in an entity's `annotations`.
+
+### Explanations on entities
+
+`GET /api/entity/{id}` adds `explanation` for a module, route or context: the summary written about it (`id`, `kind`, `title`, `summary`, `body`, `status`, `stale`, `reasons`), or `null`. Each of a module's `functions` carries its own, or else its module's with `"of": "module"`. A context also carries `area`, the area that lists it, or `null`. The UI shows them at the top of the inspector, with ⚠ when `stale`.

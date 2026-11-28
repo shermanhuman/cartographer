@@ -70,3 +70,69 @@ func start(ctx context.Context, q *query.Q) (any, error) {
 	}
 	return obj{"snapshot": q.Snapshot, "overview": overview, "repos": outRepos, "tours": tours, "domains": domains, "coverage": cov}, nil
 }
+
+// explanationObj is an explanation as the inspectors show it: its text,
+// and status (generated, or generated · stale, shown as ⚠ with its reasons).
+func explanationObj(e *query.Explanation, of string) obj {
+	return obj{"id": e.ID, "kind": e.Kind, "about": e.About, "of": of, "title": e.Title, "summary": e.Summary, "body": e.Body,
+		"status": e.Status, "stale": e.Stale(), "reasons": nonNil(e.Reasons)}
+}
+
+// withExplanations adds to an entity payload the summary of the entity
+// itself (explanation): a module's, a route's, a context's (with its area),
+// and on each of a module's functions its own or else its module's.
+func withExplanations(ctx context.Context, q *query.Q, v any) error {
+	d, ok := v.(obj)
+	if !ok {
+		return nil
+	}
+	id, _ := d["id"].(string)
+	of := func(id, label string) (any, error) {
+		e, err := q.ExplanationOf(ctx, id)
+		if err != nil || e == nil {
+			return nil, err
+		}
+		return explanationObj(e, label), nil
+	}
+	x, err := of(id, "")
+	if err != nil {
+		return err
+	}
+	d["explanation"] = x
+	if d["kind"] == "context" {
+		a, err := q.AreaOf(ctx, id)
+		if err != nil {
+			return err
+		}
+		if a != nil {
+			d["area"] = explanationObj(a, "area")
+		} else {
+			d["area"] = nil
+		}
+	}
+	if fns, ok := d["functions"].(obj); ok {
+		for fid, f := range fns {
+			fo, ok := f.(obj)
+			if !ok {
+				continue
+			}
+			fx, err := of(fid, "")
+			if err != nil {
+				return err
+			}
+			if fx == nil {
+				fx = x
+				if m, ok := x.(obj); ok {
+					c := obj{}
+					for k, v := range m {
+						c[k] = v
+					}
+					c["of"] = "module"
+					fx = c
+				}
+			}
+			fo["explanation"] = fx
+		}
+	}
+	return nil
+}
