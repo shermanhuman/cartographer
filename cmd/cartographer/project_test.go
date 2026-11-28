@@ -330,3 +330,35 @@ func TestStartFailureWaitsForTheLock(t *testing.T) {
 		t.Error("a start failure after remove recreated the project's state directory")
 	}
 }
+
+// #33 (R2-n18): from schema 5 on, --db <data>/carto.db (the older schema's
+// default file) is this schema's store: add, then refresh, builds into it
+// instead of looping on "registered against another store".
+func TestOldDefaultStoreNameMeansCurrentStore(t *testing.T) {
+	co, _ := cliProject(t)
+	data := t.TempDir()
+	t.Setenv("CARTOGRAPHER_DATA", data)
+	defer store.SetSchemaVersionForTest(5)()
+	old := filepath.Join(data, "carto.db")
+	cli(t, old, "project", "add", co, "--yes")
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"refresh", "solo", "--db", old}, &out); err != nil {
+		t.Fatalf("refresh --db %s: %v\n%s", old, err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(data, "carto-v5.db")); err != nil {
+		t.Errorf("no carto-v5.db store: %v", err)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Errorf("the old schema's file %s was created or opened", old)
+	}
+}
+
+// R2-M2 (#42): --db :memory: stays the in-memory store, never a file.
+func TestMemoryStoreStaysInMemory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var out bytes.Buffer
+	run(context.Background(), []string{"snapshots", "--db", ":memory:"}, &out)
+	if _, err := os.Stat(":memory:"); err == nil {
+		t.Error("--db :memory: wrote a file named :memory:")
+	}
+}
