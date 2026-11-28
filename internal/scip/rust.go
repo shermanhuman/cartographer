@@ -1,6 +1,7 @@
 package scip
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	scipb "github.com/scip-code/scip/bindings/go/scip"
 
@@ -954,17 +956,17 @@ func closer(b byte) byte {
 
 // skipAttr returns the index after the ] that closes the attribute whose
 // [ is at src[j], or -1 when none does before end. Brackets inside strings,
-// raw strings and char literals don't count: #[doc = r#"]"#] is one
-// attribute.
+// raw strings (r, br, cr) and char literals don't count: #[doc = r#"]"#]
+// is one attribute. A comment inside an attribute isn't read as one.
 func skipAttr(src []byte, j, end int) int {
 	for n := 0; j < end; {
 		switch c := src[j]; {
 		case c == '"':
 			j = skipString(src, j)
 			continue
-		case (c == 'r' || c == 'b') && (j == 0 || !isIdent(src[j-1])):
+		case (c == 'r' || c == 'b' || c == 'c') && (j == 0 || !isIdent(src[j-1])):
 			k := j
-			if src[k] == 'b' && k+1 < end && src[k+1] == 'r' {
+			if (src[k] == 'b' || src[k] == 'c') && k+1 < end && src[k+1] == 'r' {
 				k++
 			}
 			if src[k] == 'r' {
@@ -972,7 +974,7 @@ func skipAttr(src []byte, j, end int) int {
 				for k = h; k < end && src[k] == '#'; k++ {
 				}
 				if k < end && src[k] == '"' {
-					e := strings.Index(string(src[k+1:end]), "\""+strings.Repeat("#", k-h))
+					e := bytes.Index(src[k+1:end], []byte("\""+strings.Repeat("#", k-h)))
 					if e < 0 {
 						return -1
 					}
@@ -984,8 +986,8 @@ func skipAttr(src []byte, j, end int) int {
 			if j+2 < end && src[j+1] == '\\' {
 				for j += 2; j < end && src[j] != '\'' && src[j] != '\n'; j++ {
 				}
-			} else if j+2 < end && src[j+2] == '\'' {
-				j += 2
+			} else if _, size := utf8.DecodeRune(src[j+1 : end]); j+1+size < end && src[j+1+size] == '\'' {
+				j += size + 1 // a char literal, 'x' or 'é'; else a lifetime
 			}
 		case c == '[':
 			n++
