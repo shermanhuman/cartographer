@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/shermanhuman/cartographer/internal/bundle"
+	"github.com/shermanhuman/cartographer/internal/facts"
 	"github.com/shermanhuman/cartographer/internal/store"
 )
 
@@ -14,9 +15,17 @@ const ordersMod = "shop-app:Shop.Orders"
 // newQWith imports the mini fixture with anns as its only annotations.
 func newQWith(t *testing.T, anns ...bundle.Annotation) *Q {
 	t.Helper()
+	return newQEdit(t, nil, anns...)
+}
+
+func newQEdit(t *testing.T, edit func(*bundle.Bundle), anns ...bundle.Annotation) *Q {
+	t.Helper()
 	b, err := bundle.Read("../../testdata/workspace-mini/snapshot")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if edit != nil {
+		edit(b)
 	}
 	b.Annotations = anns
 	s, err := store.Open(":memory:")
@@ -111,4 +120,20 @@ func TestToolsShowSummaries(t *testing.T) {
 			t.Errorf("%s: %d extra lines:\n%s", c.name, extra, got)
 		}
 	}
+}
+
+// A1-4: an event handler (function|event) is an entity: its summary's
+// words find it, and map_entity shows its summary.
+func TestHandlerSummaryFoundAndShown(t *testing.T) {
+	ctx := context.Background()
+	ctrl := "shop-app:ShopWeb.OrderController.create/2"
+	q := newQEdit(t, func(b *bundle.Bundle) {
+		for _, d := range b.Facts {
+			if d.Repo == "shop-app" {
+				d.EventHandlers = append(d.EventHandlers, facts.EventHandler{Function: ctrl, Event: "save", Source: "head", Line: 3})
+			}
+		}
+	}, genSummary(ctrl+"|save", "Saves the draft quotation.", nil))
+	has(t, render(t)(q.Find(ctx, "quotation", 0, 0)), "EVENT "+ctrl+"|save", "— Saves the draft quotation.")
+	has(t, render(t)(q.Show(ctx, ctrl+"|save")), "summary: Saves the draft quotation.", `event "save", taken by `+ctrl)
 }

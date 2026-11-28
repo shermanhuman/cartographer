@@ -120,6 +120,9 @@ func (q *Q) functionsOf(ctx context.Context, e *Entity) ([]string, string, error
 	switch e.Kind {
 	case "function", "route":
 		return []string{e.ID}, "", nil
+	case "handler":
+		fn, _, _ := strings.Cut(e.ID, "|")
+		return []string{fn}, "", nil
 	case "module":
 		query = `SELECT id FROM functions WHERE snapshot_id = ? AND module = ? ORDER BY id`
 	case "table":
@@ -284,6 +287,9 @@ func (q *Q) Show(ctx context.Context, ref string) (*output.Doc, error) {
 		return q.Context(ctx, e.ID)
 	case "area":
 		return q.Area(ctx, e)
+	case "handler":
+		fn, ev, _ := strings.Cut(e.ID, "|")
+		d.L("event %q, taken by %s", ev, fn)
 	case "annotation":
 		var status, steps string
 		q.S.DB.QueryRowContext(ctx, `SELECT status, steps FROM annotations WHERE snapshot_id = ? AND 'ann:' || id = ?`, q.Snapshot, e.ID).Scan(&status, &steps)

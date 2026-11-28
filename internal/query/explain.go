@@ -164,6 +164,14 @@ func oneLine(s string) string {
 	return s
 }
 
+// TestCode is the SQL test for "this file is test code", the rule
+// for explanations: categorised test, or under test/ or tests/ (a Rust
+// crate's tests/ too).
+// files is the files table's alias and file the path column.
+func TestCode(files, file string) string {
+	return "(coalesce(" + files + ".category, '') = 'test' OR " + file + " GLOB 'test/*' OR " + file + " GLOB 'tests/*' OR " + file + " GLOB '*/tests/*')"
+}
+
 // EntryPoint is where a flow starts: an HTTP route, or a LiveView event
 // handler (function plus event). In a repo with neither, the candidates
 // are named non-test functions no in-repo code calls (Candidate set).
@@ -224,8 +232,7 @@ func (q *Q) candidates(ctx context.Context, repo string) ([]EntryPoint, error) {
 	  SELECT f.id, coalesce(m.name || '.', '') || f.name || '/' || f.arity FROM functions f
 	    LEFT JOIN modules m ON m.snapshot_id = f.snapshot_id AND m.id = f.module
 	    LEFT JOIN files fl ON fl.snapshot_id = f.snapshot_id AND fl.repo = f.repo AND fl.path = f.file
-	   WHERE f.snapshot_id = ?1 AND f.repo = ?2 AND f.test = 0 AND coalesce(fl.category, '') != 'test'
-	     AND f.file NOT GLOB 'test/*' AND f.file NOT GLOB 'tests/*' AND f.file NOT GLOB '*/tests/*'
+	   WHERE f.snapshot_id = ?1 AND f.repo = ?2 AND f.test = 0 AND NOT `+TestCode("fl", "f.file")+`
 	     AND f.name NOT GLOB 'anonymous@*' AND f.name != '(top)' AND instr(f.id, '[impl ') = 0
 	     AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.snapshot_id = f.snapshot_id AND e.to_id = f.id AND e.repo = f.repo)
 	   ORDER BY f.id`, q.Snapshot, repo)
@@ -300,19 +307,35 @@ func (q *Q) Reach(ctx context.Context, start string, max int) ([]ReachStep, erro
 	if n == "" {
 		return nil, nil
 	}
-	hops, err := q.walk(ctx, []string{n}, 3, false)
-	if err != nil {
-		return nil, err
-	}
-	var out []ReachStep
-	for _, h := range hops {
-		if h.Test {
-			continue
+	// Breadth first, stopping as soon as max nodes are collected.
+	seen := map[string]bool{n: true}
+	frontier := []string{n}
+	out := []ReachStep{}
+	for d := 1; d <= 3 && len(frontier) > 0 && len(out) < max; d++ {
+		es, err := q.edges(ctx, frontier, false)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, ReachStep{ID: h.ID, Label: h.Label, Via: h.Via, Depth: h.Depth, Loc: q.Loc(h.Repo, h.File, h.Line)})
-		if len(out) == max {
-			break
+		var next []string
+		for _, e := range es {
+			if seen[e.To] || len(out) >= max {
+				continue
+			}
+			seen[e.To] = true
+			ent, err := q.get(ctx, e.To)
+			if err != nil {
+				return nil, err
+			}
+			if ent == nil {
+				continue
+			}
+			if _, test := q.contextAndTest(ctx, *ent); test {
+				continue
+			}
+			out = append(out, ReachStep{ID: ent.ID, Label: ent.Label, Via: e.From, Depth: d, Loc: q.Loc(ent.Repo, ent.File, ent.Line)})
+			next = append(next, e.To)
 		}
+		frontier = next
 	}
 	return out, nil
 }
@@ -375,7 +398,7 @@ func (q *Q) Explained(ctx context.Context) (*ExplainCoverage, error) {
 		byRepo[r.Name] = re
 		q.S.DB.QueryRowContext(ctx, `SELECT count(*) FROM contexts WHERE snapshot_id = ? AND repo = ?`, q.Snapshot, r.Name).Scan(&re.Contexts)
 		q.S.DB.QueryRowContext(ctx, `SELECT count(*) FROM modules m LEFT JOIN files fl ON fl.snapshot_id = m.snapshot_id AND fl.repo = m.repo AND fl.path = m.file
-		  WHERE m.snapshot_id = ? AND m.repo = ? AND coalesce(fl.category, '') != 'test' AND m.file NOT GLOB 'test/*' AND m.file NOT GLOB 'tests/*'`, q.Snapshot, r.Name).Scan(&re.Modules)
+		  WHERE m.snapshot_id = ? AND m.repo = ? AND NOT `+TestCode("fl", "m.file"), q.Snapshot, r.Name).Scan(&re.Modules)
 	}
 	inTour := map[string]bool{}
 	summarised := map[string]bool{}
@@ -384,8 +407,7 @@ func (q *Q) Explained(ctx context.Context) (*ExplainCoverage, error) {
 		if e.Stale() {
 			cov.Stale++
 		}
-		repo := q.repoOf(ctx, e.About)
-		re := byRepo[repo]
+		re := byRepo[store.RepoOfID(e.ID)]
 		if re != nil && e.Stale() {
 			re.StaleExplanation++
 		}
@@ -420,7 +442,8 @@ func (q *Q) Explained(ctx context.Context) (*ExplainCoverage, error) {
 	}
 	for id := range summarised {
 		var repo string
-		if q.S.DB.QueryRowContext(ctx, `SELECT repo FROM modules WHERE snapshot_id = ? AND id = ?`, q.Snapshot, id).Scan(&repo) == nil {
+		if q.S.DB.QueryRowContext(ctx, `SELECT m.repo FROM modules m LEFT JOIN files fl ON fl.snapshot_id = m.snapshot_id AND fl.repo = m.repo AND fl.path = m.file
+		  WHERE m.snapshot_id = ? AND m.id = ? AND NOT `+TestCode("fl", "m.file"), q.Snapshot, id).Scan(&repo) == nil {
 			if re := byRepo[repo]; re != nil {
 				re.ModulesSummary++
 			}
