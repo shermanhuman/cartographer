@@ -122,11 +122,11 @@ command = ["cat", "`+fixture+`"]
 	os.WriteFile(filepath.Join(repo, "lib/shop/billing.ex"), []byte("defmodule Shop.Billing do\nend\n"), 0o644)
 	t.Chdir(repo)
 	out = cli(t, db, "callers", "Shop.Orders.total/1", "--no-pull")
-	if !strings.Contains(out, "shop-app 1 files changed locally") || !strings.Contains(out, "lib/shop/billing.ex:5 ⚠") {
+	if !strings.Contains(out, "shop-app 1 file changed locally") || !strings.Contains(out, "lib/shop/billing.ex:5 ⚠") {
 		t.Errorf("freshness not applied:\n%s", out)
 	}
 	out = cli(t, db, "status", "--no-pull")
-	if !strings.Contains(out, "0 commits behind, 1 files changed ⚠") {
+	if !strings.Contains(out, "0 commits behind, 1 file changed ⚠") {
 		t.Errorf("status:\n%s", out)
 	}
 	if out := cli(t, db, "mapped", "--no-pull"); out != "mapped\n" {
@@ -182,5 +182,22 @@ func TestNegativeOffsetCLI(t *testing.T) {
 	cli(t, db, "import", fixture)
 	if out := cli(t, db, "callers", "Shop.Orders.total/1", "--offset", "-3", "--no-pull"); !strings.Contains(out, "Shop.Billing.charge/2") {
 		t.Error(out)
+	}
+}
+
+// #19 (F4-n2): pull prints the user config entries Load ignored, not only
+// the next query.
+func TestPullPrintsConfigWarnings(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(cfg, []byte("local_workspaces = [\"relative/dir\"]\n"), 0o644)
+	t.Setenv("CARTOGRAPHER_CONFIG", cfg)
+	var warn bytes.Buffer
+	old := errOut
+	errOut = &warn
+	t.Cleanup(func() { errOut = old })
+	var out bytes.Buffer
+	run(context.Background(), []string{"pull", "--db", filepath.Join(t.TempDir(), "x.db")}, &out)
+	if !strings.Contains(warn.String(), `local_workspaces entry "relative/dir" is not an absolute path`) {
+		t.Errorf("pull printed no config warning: %q", warn.String())
 	}
 }
