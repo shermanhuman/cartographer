@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"strings"
 
 	"github.com/shermanhuman/cartographer/internal/query"
 )
@@ -31,7 +32,7 @@ func start(ctx context.Context, q *query.Q) (any, error) {
 		switch e.Kind {
 		case "area":
 			repo := q.RepoOf(ctx, e.About)
-			areas[repo] = append(areas[repo], obj{"id": e.About, "title": e.Title, "summary": e.Summary, "members": nonNil(e.Members), "status": e.Status, "stand_in": false})
+			areas[repo] = append(areas[repo], obj{"id": e.About, "title": e.Title, "summary": e.Summary, "body": e.Body, "members": nonNil(e.Members), "status": e.Status, "reasons": nonNil(e.Reasons), "stand_in": false})
 		case "journey":
 			if e.Draft {
 				tours = append(tours, obj{"id": e.ID, "annotation": e.ID, "title": e.Title, "summary": e.Summary, "about": e.About, "repo": q.RepoOf(ctx, e.About), "steps": len(e.Steps), "status": e.Status})
@@ -132,6 +133,18 @@ func withExplanations(ctx context.Context, q *query.Q, v any) error {
 				}
 			}
 			fo["explanation"] = fx
+			// The summaries of its event handlers (fn|event, R3-M2).
+			hs, err := q.HandlerExplanations(ctx, fid)
+			if err != nil {
+				return err
+			}
+			events := []obj{}
+			for _, h := range hs {
+				o := explanationObj(h, "event")
+				o["event"] = strings.TrimPrefix(h.About, fid+"|")
+				events = append(events, o)
+			}
+			fo["events"] = events
 		}
 	}
 	return nil

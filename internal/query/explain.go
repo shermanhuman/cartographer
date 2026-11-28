@@ -99,6 +99,23 @@ func (q *Q) AreaOf(ctx context.Context, contextID string) (*Explanation, error) 
 	return ix.areaOf[contextID], nil
 }
 
+// HandlerExplanations are the summaries of fn's event handlers (about
+// fn|event), by event.
+func (q *Q) HandlerExplanations(ctx context.Context, fn string) ([]*Explanation, error) {
+	ix, err := q.index(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []*Explanation
+	for about, e := range ix.about {
+		if strings.HasPrefix(about, fn+"|") && e.Kind == "summary" {
+			out = append(out, e)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].About < out[j].About })
+	return out, nil
+}
+
 // summaryLines adds the one-line summary of entity e (by about) to d: a
 // function's is its module's; a context also names its area.
 func (q *Q) summaryLines(ctx context.Context, d *output.Doc, e Entity) {
