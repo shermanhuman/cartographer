@@ -71,6 +71,7 @@ What a project's Start here page shows, for the chosen snapshot (`?project=` or 
 ```json
 {
   "snapshot": "snapshot-…",
+  "overview": {"id": "overview:admin", "annotation": "overview:admin", "title": "Breakdown", "summary": "…", "body": "…", "status": "generated"},
   "repos": [
     {"name": "admin", "revision": "…", "areas": [
       {"id": "area:admin:estimates", "title": "Estimates", "summary": "…", "members": ["ctx:admin:Admin.Estimates"], "status": "generated", "stand_in": false}
@@ -85,7 +86,8 @@ What a project's Start here page shows, for the chosen snapshot (`?project=` or 
 }
 ```
 
+- **`overview`:** the project's generated overview (`about` `project:<name>`), or `null` until one is written.
 - **`areas`:** a repo's generated areas; until it has some, its contexts stand in (`stand_in: true`).
 - **`status`:** `generated`, or `generated · stale` when the code it was written against changed (show ⚠).
 - **`coverage`:** the numbers `cartographer status` prints. Where a repo's entry points are only candidates (no routes or event handlers), `candidates` is true: show its tour count, not a percentage.
-- Generated items also come back from `/api/annotations` (tours as draft journeys, domains with nested steps), but never as catalog nodes or in an entity's `annotations`.
+- Generated items also come back from `/api/annotations` (tours as draft journeys, domains with nested steps), each step with the item's own status and reasons, but never as catalog nodes or in an entity's `annotations`.

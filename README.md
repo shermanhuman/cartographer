@@ -201,12 +201,14 @@ The map says what calls what; explanations say what the code is for. The
 a one-line summary of each area (a grouping of contexts the agent
 proposes) and entry point (route or LiveView event handler), tours that
 follow the call graph from an entry point, and a business view of
-domains, flows and steps, each step linked to the code that carries it out.
+domains, flows and steps, each step linked to the code that carries it out,
+and a short overview of the project for its Start here page.
 
 ```sh
 cartographer explain todo breakdown --kind area --from ~/scratch/admin-explain > todo.json
 cartographer explain add batch.json --to ~/scratch/admin-explain   # checks, stamps, writes the files
 cartographer explain list breakdown                               # what exists, and what went stale
+cartographer explain remove summary:… --to ~/scratch/admin-explain # retire one whose code is gone
 ```
 
 `todo` hands out JSON batches, each with the commit its repo was mapped at

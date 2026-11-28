@@ -1,6 +1,6 @@
 ---
 name: explain
-description: Write explanations of a mapped project's code for people - area summaries, entry-point summaries, tours through the main flows and a business view (domains, flows, steps linked to code) - with cartographer explain todo and add, one pull request per repository. Use when asked to explain a project, refresh its stale explanations, or fill its Start here page.
+description: Write explanations of a mapped project's code for people - area summaries, entry-point summaries, tours through the main flows, a business view (domains, flows, steps linked to code) and the project overview - with cartographer explain todo and add, one pull request per repository. Use when asked to explain a project, refresh its stale explanations, or fill its Start here page.
 disable-model-invocation: true
 ---
 
@@ -38,27 +38,41 @@ the call graph.
 ## 2. The loop
 
 Work in this order (the first run's scope): areas, entry points, tours,
-business view. Module summaries (`--kind summary`) only when the user asks
-for them.
+business view, then the project overview. Module summaries
+(`--kind summary`) only when the user asks for them.
 
 ```sh
 cartographer explain todo <project> --kind area --from <wt1> --from <wt2> > todo.json
+jq '.counts, .skipped' todo.json        # what's left; files that don't parse
+jq '.batches | length' todo.json
+jq '.batches[0] | {kind, repo, commit, items: [.items[] | {id, about, reason}]}' todo.json
 ```
 
-For each batch in `todo.json`:
+Take one batch at a time; never read the whole file into context. For
+batch N:
 
-1. Read the source **at the batch's `commit`**:
-   `git -C <checkout> show <commit>:<path>`. Never read the working tree;
-   it may differ from what the map describes. Use the map tools
-   (`map_entity`, `map_callees`, `map_context`) for structure.
-2. Write `batch.json`: the batch's `workspace`, `snapshot` and
-   `fingerprints` copied as they are, your `model` id, and the
-   explanations in `annotations` (formats in `references/formats.md`).
+1. Read its items (`jq ".batches[N].items[]" todo.json`) and the source
+   **at the batch's `commit`**: `git -C <checkout> show <commit>:<path>`.
+   Never read the working tree; it may differ from what the map
+   describes. Use the map tools (`map_entity`, `map_callees`,
+   `map_context`) for structure, and `cartographer explain reach <entry
+   point id> <project>` for a tour start's steps in call-graph order.
+2. Write your explanations as a JSON array in `mine.json` (formats in
+   `references/formats.md`), then build the add file from the batch, so
+   its `workspace`, `snapshot` and `fingerprints` are copied exactly:
+
+   ```sh
+   jq --slurpfile mine mine.json --arg model "<your model id>" \
+     '.batches[N] + {model: $model, annotations: $mine[0]}' todo.json > batch.json
+   ```
 3. `cartographer explain add batch.json --to <worktree of batch.repo>`.
    It prints what it stored and refuses the rest with the reason (an id
-   not in the map, a tour step not reached by a call, a context in no area
-   or two). Fix and add again; never invent an id the map doesn't have.
-4. Run the todo again; stop when it lists no items for the kind.
+   not in the map, a cite the batch has no fingerprint for, a tour step
+   not reached by a call, a context in no area or two). Fix and add
+   again; never invent an id the map doesn't have.
+4. Items with `reason: gone` explain something no longer in the map:
+   `cartographer explain remove <id>... --to <worktree>` deletes them.
+5. Run the todo again; stop when `.counts.items` is 0 for the kind.
 
 Kinds, in order:
 
@@ -69,15 +83,20 @@ Kinds, in order:
   set for a repository in one batch: each context in exactly one area.
 - `entry`: a summary of each route and event handler (`fn|event`): what a
   person does to trigger it and what happens.
-- `tour`: pick the main flows (5 to 15 per repository, fewer when small)
-  from the entry points listed; where a repository has no routes or
-  handlers they are candidates (functions nothing in the repository
-  calls): pick real starts such as `main` and job runners. Steps follow
-  the item's `reach` order: the entry point first, then what it calls.
+- `tour`: the item lists every entry point of a repository without tours.
+  Pick the main flows (5 to 15 per repository, fewer when small); where a
+  repository has no routes or handlers the entry points are candidates
+  (functions nothing in the repository calls): pick real starts such as
+  `main` and job runners. Steps follow `explain reach` order: the entry
+  point first, then what it calls.
 - `domain`: the business view, in the anchor repository: domains (the
   business's own words: "Estimates", "Scheduling"), the flows inside
   each ("Customer accepts an estimate") and their steps, each step citing
-  the routes, handlers and functions that carry it out.
+  the routes, handlers and functions that carry it out. The item lists
+  every repository's entry points with their summaries.
+- `overview`: the project's Start here text, about `project:<project>`,
+  in the anchor repository: what the project does and for whom, its
+  repositories and how they fit, in two short paragraphs.
 - Stale items come back with `reason: stale` and what changed: rewrite
   them from the new commit; nothing else needs touching.
 
@@ -100,7 +119,7 @@ Kinds, in order:
 Per repository with new files:
 
 ```sh
-git -C <worktree> add .cartographer/annotations/generated
+git -C <worktree> add -A .cartographer/annotations/generated
 git -C <worktree> commit -m "Explanations: <areas, tours, business view> for <repo>"
 git -C <worktree> push -u origin <branch>
 gh pr create -R <owner/name> --base <base> --head <branch> --title "Explanations for <repo>" --body "<short list of what it explains>"

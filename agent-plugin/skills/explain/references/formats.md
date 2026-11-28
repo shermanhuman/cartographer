@@ -1,7 +1,8 @@
 # Explanation formats
 
 `explain add` reads a file holding the batch's fingerprints and your
-explanations:
+explanations (build it from the todo with `jq`, as the skill shows, so
+nothing is copied by hand):
 
 ```json
 {
@@ -17,7 +18,8 @@ Every explanation has `kind`, `about` (the one entity or area it
 explains), `title`, `summary` (one line), optional `body`, and `cites`
 (every other map id it names). Leave out `id` and `generated`: add sets
 the id from the kind and about, and stamps `generated` with the batch's
-fingerprints. Ids are the map's: `repo:Mod.fun/2`, `repo:Mod`,
+fingerprints (a cite the batch doesn't carry is stamped from the same
+snapshot, or refused once the map has moved on). Ids are the map's: `repo:Mod.fun/2`, `repo:Mod`,
 `ctx:repo:Name`, a route's id, an event handler `repo:Mod.handle_event/3|event`.
 
 ## summary
@@ -73,3 +75,15 @@ the item's `reach`). Stored as a draft journey.
 
 `about` is `domain:<anchor repo>:<slug>`. Its `steps` are flows; each
 flow's `steps` are the steps, one level, and every step cites code.
+
+## overview
+
+```json
+{"kind": "overview", "about": "project:breakdown", "title": "Breakdown",
+ "summary": "Runs a repair shop: estimates, scheduling and billing.",
+ "body": "Two short paragraphs: what it does and for whom, and how its repositories fit.",
+ "cites": ["area:breakdown-admin:estimates"]}
+```
+
+`about` is `project:<project>`; it lives in the anchor repository (id
+`overview:<anchor repo>`).
