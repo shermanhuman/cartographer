@@ -83,7 +83,7 @@ func withSignals(ctx context.Context) (context.Context, context.CancelFunc) {
 	}
 }
 
-// spawnRebuild is the Session.Rebuild of a one-shot command: it starts
+// spawnRebuild is the Session.Rebuild of every command: it starts
 // `cartographer build --local --import --background` detached and returns
 // at once. The child takes the lock, opens the log and records the outcome
 // itself, so two commands racing here build once and never share a log. A
@@ -113,7 +113,10 @@ func spawnRebuild(c *common, log io.Writer) func(ws, dir string) {
 			if err := cmd.Start(); err != nil {
 				return err
 			}
-			return cmd.Process.Release()
+			// Reap it when it exits: a long-lived server (mcp, serve) would
+			// otherwise keep a zombie whose pid still looks alive to the lock.
+			go cmd.Wait()
+			return nil
 		}()
 		if err != nil {
 			err = fmt.Errorf("could not start the rebuild: %w", err)

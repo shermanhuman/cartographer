@@ -80,7 +80,7 @@ func TestMCPSignalLeavesRebuildRunning(t *testing.T) {
 	defer s.Close()
 	t.Chdir(repo)
 	if _, rep, err := newSession(&common{db: db}, s, nil).Query(context.Background()); err != nil || rep == nil || len(rep.Repos) == 0 || rep.Repos[0].Revision != head {
-		t.Errorf("no snapshot of the new commit: %v %+v", err, rep.Repos)
+		t.Errorf("no snapshot of the new commit: %v %+v", err, rep)
 	}
 }
 

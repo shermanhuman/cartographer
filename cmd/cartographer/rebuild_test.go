@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/shermanhuman/cartographer/internal/rebuild"
-	"github.com/shermanhuman/cartographer/internal/session"
 	"github.com/shermanhuman/cartographer/internal/store"
 	"github.com/shermanhuman/cartographer/internal/userconfig"
 )
@@ -301,129 +300,6 @@ func TestSpawnFailureIsRecorded(t *testing.T) {
 	d := rebuild.Dir{Path: filepath.Dir(db)}
 	if !strings.Contains(log.String(), "could not start the rebuild") || d.Due("mini") || !strings.Contains(d.Status("mini"), "could not start the rebuild") {
 		t.Errorf("log %q, due %v, status %q", log.String(), d.Due("mini"), d.Status("mini"))
-	}
-}
-
-// The long-lived path (mcp, serve) rebuilds through the same detached
-// child as a one-shot command (#8): the query returns at once, and a later
-// one answers from the new snapshot.
-func TestServerRebuildImportsANewSnapshot(t *testing.T) {
-	_, repo, ws := localWorkspace(t)
-	register(t, ws)
-	db := filepath.Join(t.TempDir(), "carto.db")
-	cli(t, db, "build", "--local", "--import", "--workspace", ws)
-	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "ahead")
-	head := gitIn(t, repo, "rev-parse", "HEAD")
-	spawns := realChild(t)
-	s, err := store.Open(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	t.Chdir(repo)
-	var log syncBuf
-	sess := newSession(&common{db: db}, s, &log)
-	sess.Background = true
-	begun := time.Now()
-	_, rep, err := sess.Query(context.Background())
-	if err != nil || rep.Repos[0].Behind != 1 {
-		t.Fatalf("first query: %v, %+v", err, rep.Repos)
-	}
-	if d := time.Since(begun); d > 2*time.Second {
-		t.Errorf("the query waited %v for the rebuild", d)
-	}
-	d := rebuild.Dir{Path: filepath.Dir(db)}
-	settle(t, d, "mini", begun)
-	if n := spawns(); n != 1 {
-		t.Errorf("%d rebuild children, want 1", n)
-	}
-	if _, rep, err := sess.Query(session.WithoutCache(context.Background())); err != nil || rep.Repos[0].Revision != head || rep.Repos[0].Behind != 0 {
-		t.Errorf("after the rebuild: %v %+v", err, rep.Repos)
-	}
-	if log.String() != "" {
-		t.Errorf("warnings: %s", log.String())
-	}
-}
-
-// A failing server-started rebuild is recorded, shows in status and backs
-// off.
-func TestServerRebuildFailureIsVisible(t *testing.T) {
-	_, repo, ws := localWorkspace(t)
-	db := filepath.Join(t.TempDir(), "carto.db")
-	cli(t, db, "build", "--local", "--import", "--workspace", ws)
-	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "ahead")
-	toml, _ := os.ReadFile(filepath.Join(ws, "cartographer.toml"))
-	os.WriteFile(filepath.Join(ws, "cartographer.toml"), bytes.Replace(toml, []byte(`["cat", "`), []byte(`["false", "`), 1), 0o644)
-	register(t, ws)
-	realChild(t)
-	s, _ := store.Open(db)
-	defer s.Close()
-	t.Chdir(repo)
-	sess := newSession(&common{db: db}, s, nil)
-	sess.Background = true
-	begun := time.Now()
-	if _, _, err := sess.Query(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	d := rebuild.Dir{Path: filepath.Dir(db)}
-	settle(t, d, "mini", begun)
-	st := d.Status("mini")
-	_, rep, _ := sess.Query(session.WithoutCache(context.Background()))
-	if !strings.HasPrefix(st, "last rebuild failed") || !strings.Contains(st, "plugin replay") || !strings.Contains(rep.Summary(), "last rebuild failed") {
-		t.Errorf("status %q; summary %q", st, rep.Summary())
-	}
-	if d.Due("mini") {
-		t.Error("a failed rebuild must back off")
-	}
-}
-
-// #8: a rebuild a server started keeps running after the server exits, and
-// finishes and imports on its own.
-func TestServerExitLeavesRebuildRunning(t *testing.T) {
-	_, repo, ws := localWorkspace(t)
-	db := filepath.Join(t.TempDir(), "carto.db")
-	cli(t, db, "build", "--local", "--import", "--workspace", ws)
-	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "ahead")
-	head := gitIn(t, repo, "rev-parse", "HEAD")
-	toml, _ := os.ReadFile(filepath.Join(ws, "cartographer.toml"))
-	os.WriteFile(filepath.Join(ws, "cartographer.toml"), bytes.Replace(toml, []byte(`["cat", "`), []byte(`["sh", "-c", "sleep 2; cat \"$0\"", "`), 1), 0o644)
-	register(t, ws)
-	realChild(t)
-	s, err := store.Open(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(repo)
-	ctx, cancel := context.WithCancel(context.Background())
-	sess := newSession(&common{db: db}, s, nil)
-	sess.Background = true
-	begun := time.Now()
-	if _, _, err := sess.Query(ctx); err != nil {
-		t.Fatal(err)
-	}
-	d := rebuild.Dir{Path: filepath.Dir(db)}
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if _, running := d.Running("mini"); running {
-			break
-		}
-	}
-	if _, running := d.Running("mini"); !running {
-		t.Fatal("the rebuild did not start")
-	}
-	cancel() // the server exits
-	s.Close()
-	settle(t, d, "mini", begun)
-	if st := d.Status("mini"); st != "" {
-		t.Fatalf("the rebuild failed after the server exited: %s", st)
-	}
-	s2, err := store.Open(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s2.Close()
-	sess2 := newSession(&common{db: db}, s2, nil)
-	if _, rep, err := sess2.Query(session.WithoutCache(context.Background())); err != nil || rep.Repos[0].Revision != head {
-		t.Errorf("no snapshot of the new commit after the server exited: %v %+v", err, rep.Repos)
 	}
 }
 

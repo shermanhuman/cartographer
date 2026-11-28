@@ -54,7 +54,7 @@ func newRunner(c *common, s *store.Store, log io.Writer) (*project.Runner, error
 	}, nil
 }
 
-// spawnProject is the Session.ProjectRebuild of a one-shot command: a
+// spawnProject is the Session.ProjectRebuild of every command: a
 // detached `cartographer refresh <name> --background`, which takes the
 // project's lock, re-reads its state and logs to the project's log.
 func spawnProject(c *common, log io.Writer) func(name string) {
@@ -79,10 +79,18 @@ func spawnProject(c *common, log io.Writer) func(name string) {
 			if err := cmd.Start(); err != nil {
 				return err
 			}
-			return cmd.Process.Release()
+			// Reap it when it exits: a long-lived server (mcp, serve) would
+			// otherwise keep a zombie whose pid still looks alive to the lock.
+			go cmd.Wait()
+			return nil
 		}()
-		if err != nil && log != nil {
-			fmt.Fprintf(log, "cartographer: could not start the refresh of project %s: %v\n", name, err)
+		if err != nil {
+			// Recorded like a failed cycle, so it backs off instead of
+			// retrying on every query of a long-lived server.
+			startFailed(project.StateDir(), name, fmt.Errorf("could not start the refresh: %w", err))
+			if log != nil {
+				fmt.Fprintf(log, "cartographer: could not start the refresh of project %s: %v\n", name, err)
+			}
 		}
 	}
 }
