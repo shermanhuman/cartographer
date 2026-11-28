@@ -117,7 +117,7 @@ func (e *ErrWrongStore) Error() string {
 	if e.Store == "" {
 		return fmt.Sprintf("project %s records no store: run `cartographer project add` for it again", e.Project)
 	}
-	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run project add again with this --db to move it", e.Project, e.Store, e.DB, e.Store)
+	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `project add --db %s --move` to move it", e.Project, e.Store, e.DB, e.Store, e.DB)
 }
 
 func (r *Runner) cycle(ctx context.Context, name string, force bool) (Result, error) {

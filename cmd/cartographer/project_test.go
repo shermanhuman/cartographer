@@ -72,8 +72,16 @@ func TestProjectCommands(t *testing.T) {
 	}
 	// #34: another --db must not silently move the registration.
 	other := filepath.Join(t.TempDir(), "other.db")
-	if err := run(context.Background(), []string{"project", "add", co, "--yes", "--db", other}, &buf); err == nil || !strings.Contains(err.Error(), "Pass --move") {
+	if err := run(context.Background(), []string{"project", "add", co, "--yes", "--db", other}, &buf); err == nil || !strings.Contains(err.Error(), "Pass --move") || !strings.Contains(err.Error(), "registered against store "+store.Resolve(db)) {
 		t.Errorf("add against another store without --move: %v", err)
+	}
+	// The same store through a symlinked directory is the same store.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Dir(db), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(context.Background(), []string{"project", "add", co, "--yes", "--db", filepath.Join(link, filepath.Base(db))}, &buf); err != nil {
+		t.Errorf("add against the same store through a symlink: %v", err)
 	}
 	if reg, err := project.Load(project.StateDir(), "solo"); err != nil || reg.Store != store.Resolve(db) {
 		t.Fatalf("refused add changed the registration: %+v %v", reg, err)
