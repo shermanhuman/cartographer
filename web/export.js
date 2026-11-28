@@ -59,6 +59,6 @@ function drawSVG({edges, nodes, width, height, title, subtitle, footer}) {
     + `<rect width="${W}" height="${H}" fill="${c.bg}"/>`
     + `<text x="20" y="26" font-size="15" font-weight="600" fill="${c.text}">${esc(title)}</text>`
     + (subtitle ? `<text x="20" y="44" font-size="10" fill="${c.muted}">${esc(trunc(subtitle, 160))}</text>` : '')
-    + `<g transform="translate(0,${top})">${edgeMarkup}${nodes.map(node).join('')}</g>`
+    + `<g transform="translate(0,${top})">${nodes.map(node).join('')}${edgeMarkup}</g>`
     + (footer ? `<text x="20" y="${H - 12}" font-size="9" fill="${c.muted}" class="export-footer-text">${esc(footer)}</text>` : '') + '</svg>';
 }

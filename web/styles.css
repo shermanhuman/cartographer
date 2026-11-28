@@ -1,16 +1,12 @@
 :root {
   /* Graph palette: edge precision is an ordinal ramp of the link colour toward
-     the canvas (precise strongest), validated with the dataviz ordinal checks
-     in both themes. Precision also differs by line style (solid, dashed,
-     dotted), so it never rests on colour alone. */
+     the canvas (precise strongest, candidate still >= 3:1 on --bg), validated
+     with the dataviz ordinal checks in both themes. Precision also differs by
+     line style (solid, dashed, dotted), so it never rests on colour alone. */
   --edge-precise: var(--link);
-  --edge-heuristic: color-mix(in oklab, var(--link) 72%, var(--bg));
-  --edge-candidate: color-mix(in oklab, var(--link) 50%, var(--bg));
+  --edge-heuristic: color-mix(in oklab, var(--link) 80%, var(--bg));
+  --edge-candidate: color-mix(in oklab, var(--link) 58%, var(--bg));
   --edge-label: var(--text-muted);
-}
-[data-theme="light"] {
-  --edge-heuristic: color-mix(in oklab, var(--link) 70%, var(--bg));
-  --edge-candidate: color-mix(in oklab, var(--link) 45%, var(--bg));
 }
 * {
   box-sizing: border-box;
@@ -25,6 +21,15 @@ button,
 input,
 select {
   font: inherit;
+}
+input,
+select,
+textarea {
+  color: var(--text);
+}
+::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
 }
 button,
 a {
@@ -418,7 +423,7 @@ h1 {
   inset: 47px 0 61px;
   overflow: hidden;
   cursor: grab;
-  background-image: radial-gradient(var(--text-muted) 1px, transparent 1px);
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
   background-size: 19px 19px;
   touch-action: none;
 }
@@ -436,6 +441,9 @@ h1 {
   inset: 0;
   overflow: visible;
   pointer-events: none;
+  /* Above the cards, so edge labels (with their halo) never clip under one;
+     the paths run between cards, not across them. */
+  z-index: 1;
 }
 .edges path {
   fill: none;
@@ -454,7 +462,7 @@ h1 {
   position: absolute;
   width: 235px;
   height: 126px;
-  padding: var(--space-4);
+  padding: var(--space-3) var(--space-4);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-field);
@@ -509,8 +517,10 @@ h1 {
 }
 .node-meta {
   font-size: var(--type-eyebrow-font-size);
+  line-height: 1.5;
   color: var(--text-muted);
   margin-top: var(--space-2);
+  flex-shrink: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

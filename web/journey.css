@@ -341,7 +341,7 @@
   border: 1px solid var(--border);
 }
 .failure-marker {
-  background: color-mix(in oklab, var(--warning) 30%, var(--surface));
+  background: color-mix(in oklab, var(--warning) 12%, var(--surface));
   color: var(--warning);
   border-radius: 50%;
   width: 20px;
