@@ -35,17 +35,10 @@ func serve(ctx context.Context, w io.Writer, s *store.Store, c *common) error {
 	}
 	sess := newSession(c, s, os.Stderr)
 	sess.Background = true
-	if sess.Rebuild != nil {
-		// Ctrl-C cancels ctx: a running rebuild stops and cleans up first.
-		start, wait := backgroundRebuild(ctx, c, sess, s)
-		sess.Rebuild = start
-		defer func() { stop(); wait() }()
-	}
-	if sess.ProjectRebuild != nil {
-		start, wait := backgroundProject(ctx, c, sess, s)
-		sess.ProjectRebuild = start
-		defer func() { stop(); wait() }()
-	}
+	// Rebuilds run as detached children (newSession's spawnRebuild and
+	// spawnProject), as for one-shot commands: they outlive this server and
+	// never share its terminal. The session sees their snapshots within
+	// session.CacheTTL.
 	if sess.AutoPull {
 		sess.PullDue(ctx)
 	}
