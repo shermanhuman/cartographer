@@ -1,0 +1,10 @@
+# cartographer settings for this repository: what the Sugarhouse map (the
+# board and the tools the factory builds on) reads from it. The map itself is
+# built on each machine and never committed.
+# https://github.com/shermanhuman/cartographer#map-your-project
+project = "sugarhouse"
+anchor = "Applesauce-Labs/sugarhouse"
+extract = ["go", "javascript"]
+source_roots = ["web", "plugins/extract-javascript"]
+# Audited: reference docs and agent instructions only.
+docs = ["README.md", "docs/", "agent-plugin/", "internal/mcpserver/instructions.md", "plugins/extract-elixir/README.md", "plugins/extract-javascript/README.md", "plugins/extract-postgres-schema/README.md"]
