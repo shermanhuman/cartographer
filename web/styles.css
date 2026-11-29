@@ -87,8 +87,14 @@ button[hidden],
 }
 .brand-mark {
   flex: none;
-  width: var(--space-8);
-  height: var(--space-8);
+}
+/* The leaf mark at 1x, its own pixel grid: butter on night, plum on day. */
+.brand-mark-day,
+[data-theme="light"] .brand-mark-night {
+  display: none;
+}
+[data-theme="light"] .brand-mark-day {
+  display: block;
 }
 .brand small {
   display: block;
