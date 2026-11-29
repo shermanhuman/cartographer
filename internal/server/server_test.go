@@ -353,6 +353,8 @@ func TestStaticUI(t *testing.T) {
 	}
 	get(t, srv, "/ICON-LICENSE.txt", 200)
 	get(t, srv, "/assets/elixir.svg", 200)
+	get(t, srv, "/brand/mapleset-leaf-butter.svg", 200)
+	get(t, srv, "/brand/mapleset-leaf-plum.svg", 200)
 	if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") {
 		t.Errorf("CSP: %q", csp)
 	}
