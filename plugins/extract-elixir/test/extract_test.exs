@@ -79,7 +79,7 @@ defmodule Cartographer.ElixirExtractTest do
 
       assert doc.producer == %{
                name: "extract-elixir",
-               version: "0.6.0",
+               version: "0.7.0",
                call_precision: "precise"
              }
 
@@ -392,6 +392,22 @@ defmodule Cartographer.ElixirExtractTest do
       assert %{not_extracted: 1} = stats(doc)
       assert skips(web("rosearch")) == [{19, "not a literal path"}]
       refute Map.has_key?(doc, :routes)
+    end
+
+    test "a pass-through call and a literal call on one line keep the literal" do
+      # Pass-through calls are keyed by line and column: on a line that also
+      # passes a parameter through, the literal call is still a reference.
+      doc =
+        extract(~S"""
+        defmodule Api do
+          def both(p), do: {get(p), get("/same-line")}
+          defp get(path), do: Req.get(Req.new(base_url: "http://api.test"), url: path)
+        end
+        """)
+
+      assert Enum.map(doc.http_refs, &{&1.from, &1.path}) == [
+               {"fixture:Api.both/1", "/same-line"}
+             ]
     end
 
     test "a long pipe chain records each call once" do

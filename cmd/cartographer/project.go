@@ -16,7 +16,6 @@ import (
 	"github.com/shermanhuman/cartographer/internal/fresh"
 	"github.com/shermanhuman/cartographer/internal/project"
 	"github.com/shermanhuman/cartographer/internal/rebuild"
-	"github.com/shermanhuman/cartographer/internal/session"
 	"github.com/shermanhuman/cartographer/internal/store"
 	"github.com/shermanhuman/cartographer/internal/userconfig"
 	"github.com/shermanhuman/cartographer/internal/workspace"
@@ -55,7 +54,7 @@ func newRunner(c *common, s *store.Store, log io.Writer) (*project.Runner, error
 	}, nil
 }
 
-// spawnProject is the Session.ProjectRebuild of a one-shot command: a
+// spawnProject is the Session.ProjectRebuild of every command: a
 // detached `cartographer refresh <name> --background`, which takes the
 // project's lock, re-reads its state and logs to the project's log.
 func spawnProject(c *common, log io.Writer) func(name string) {
@@ -80,43 +79,20 @@ func spawnProject(c *common, log io.Writer) func(name string) {
 			if err := cmd.Start(); err != nil {
 				return err
 			}
-			return cmd.Process.Release()
+			// Reap it when it exits: a long-lived server (mcp, serve) would
+			// otherwise keep a zombie whose pid still looks alive to the lock.
+			go cmd.Wait()
+			return nil
 		}()
-		if err != nil && log != nil {
-			fmt.Fprintf(log, "cartographer: could not start the refresh of project %s: %v\n", name, err)
-		}
-	}
-}
-
-// backgroundProject is the Session.ProjectRebuild of a long-lived process
-// (mcp, serve): a cycle in a goroutine, importing into the open store.
-func backgroundProject(ctx context.Context, c *common, sess *session.Session, s *store.Store) (start func(name string), wait func()) {
-	var wg sync.WaitGroup
-	start = func(name string) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			res, err := refreshOne(ctx, io.Discard, c, s, name, true)
-			switch {
-			case errors.Is(err, rebuild.ErrRunning), errors.Is(err, rebuild.ErrLost), errors.Is(err, context.Canceled):
-			case err != nil:
-				if sess.Log != nil {
-					fmt.Fprintf(sess.Log, "cartographer: refresh of project %s failed (log: %s): %v\n", name, project.LogPath(project.StateDir(), name), err)
-				}
-			case res.Imported:
-				sess.Forget()
+		if err != nil {
+			// Recorded like a failed cycle, so it backs off instead of
+			// retrying on every query of a long-lived server.
+			startFailed(project.StateDir(), name, fmt.Errorf("could not start the refresh: %w", err))
+			if log != nil {
+				fmt.Fprintf(log, "cartographer: could not start the refresh of project %s: %v\n", name, err)
 			}
-		}()
-	}
-	wait = func() {
-		done := make(chan struct{})
-		go func() { wg.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(shutdownWait):
 		}
 	}
-	return start, wait
 }
 
 // refreshOne runs one cycle of project name. background is an automatic
@@ -367,7 +343,7 @@ func printResult(ctx context.Context, w io.Writer, s *store.Store, name string, 
 
 // projectCmd is `cartographer project add|remove|list|init`.
 func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error {
-	usage := errors.New("usage: cartographer project add <member checkout | owner/name> [--yes] | remove <name> | list | init <checkout> [--project NAME --anchor owner/name]")
+	usage := errors.New("usage: cartographer project add <member checkout | owner/name> [--yes] [--move] | remove <name> | list | init <checkout> [--project NAME --anchor owner/name]")
 	if len(pos) == 0 {
 		return usage
 	}
@@ -472,6 +448,12 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 		}
 		reg := plan.Reg
 		if old, err := project.Load(sd, reg.Name); err == nil {
+			if old.Store != "" && !project.SamePath(old.Store, store.Resolve(reg.Store)) && !c.move {
+				return fmt.Errorf("project %s is registered against store %s, not %s; registering here would move its rebuilds and status to the new store. Pass --move to move it, or, for a separate scratch map, set CARTOGRAPHER_STATE, CARTOGRAPHER_DATA and XDG_CACHE_HOME to scratch directories", reg.Name, old.Store, store.Resolve(reg.Store))
+			}
+			if project.SamePath(old.Store, store.Resolve(reg.Store)) {
+				reg.Store = old.Store // the same store, however it was spelled
+			}
 			fmt.Fprintf(w, "project %s is already registered (anchor %s, store %s); registering replaces it\n", reg.Name, old.Anchor, old.Store)
 		}
 		fmt.Fprintf(w, "project %s, anchor %s:\n", reg.Name, reg.Anchor)

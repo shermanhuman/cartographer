@@ -68,13 +68,20 @@ my-app/.cartographer/repo.toml        my-worker/.cartographer/repo.toml
   extract = ["elixir", "javascript"]
   docs = ["README.md", "docs/billing.md"]
 my-app/.cartographer/annotations/     hand-written journeys and notes (optional)
+my-app/.cartographer/annotations/generated/
+                                      explanations written by cartographer explain (optional)
 ```
 
 `repo.toml` keys: `project`, `anchor` (another member's `owner/name`; omitted
 in the anchor), `members` (anchor only), `extract` (`go`, `rust`, `elixir`,
 `javascript`, `kubernetes`), `docs` (an audited list of Markdown to carry;
-`false` for none), and where needed `source_roots`, `images` (container
-images built from this repo, so Kubernetes Services resolve to it),
+`false` for none; an entry that matches no Markdown file is skipped: the build
+log names each one and `status` counts them as `doc_not_found`), and where
+needed `source_roots` (folders to read, relative to the repo; omitted, Elixir
+reads `lib` and JavaScript `assets/js`. It is one list for both extractors, so
+a repo that sets it for Elixir must list its JavaScript roots too, as in
+`source_roots = ["lib", "test", "assets/js"]`; Go and Rust ignore it), `images`
+(container images built from this repo, so Kubernetes Services resolve to it),
 `[schema]` (how to build the database schema; `postgres = "managed"` runs a
 throwaway PostgreSQL), `[rust] build_scripts` and `contexts_depth`.
 
@@ -97,7 +104,9 @@ rebuilds run the schema step, rust-analyzer's build scripts and the
 commands members declare. A member with no checkout gets its `git clone`
 command; nothing is cloned for you. The project's maps are built into the
 store `project add` ran against (its `--db`) and no other; `refresh --head`
-refuses that store and the default one.
+refuses that store and the default one. Running `project add` again with a
+different `--db` is refused unless you pass `--move`, so a scratch build can't
+quietly take over a project's rebuilds.
 
 From then on the map keeps itself current. When you use cartographer (a query
 or `status`, an MCP tool call, the web map loading its status; not `project`,
@@ -188,6 +197,40 @@ A checkout whose `origin` is a fork or mirror (a URL no workspace lists)
 maps only through its `[checkouts]` entry; otherwise cartographer never
 guesses across projects by directory name.
 
+## Explain it
+
+The map says what calls what; explanations say what the code is for. The
+`cartographer:explain` skill has an agent write them on top of the map:
+a one-line summary of each area (a grouping of contexts the agent
+proposes) and entry point (route or LiveView event handler), tours that
+follow the call graph from an entry point, and a business view of
+domains, flows and steps, each step linked to the code that carries it out,
+and a short overview of the project for its Start here page.
+
+```sh
+cartographer explain todo breakdown --kind area --from ~/scratch/admin-explain > todo.json
+cartographer explain add batch.json --to ~/scratch/admin-explain   # checks, stamps, writes the files
+cartographer explain list breakdown                               # what exists, and what went stale
+cartographer explain remove summary:… --to ~/scratch/admin-explain # retire one whose code is gone
+```
+
+`todo` hands out JSON batches, each with the commit its repo was mapped at
+and the fingerprints of every entity in it. `add` refuses an explanation
+that cites anything the map doesn't have, a tour step no earlier step
+calls, an area set that leaves a context out or holds one twice, and a
+business flow with no steps or a step with no code; it stamps the batch's
+fingerprints and writes one file per explanation into that repository's
+`.cartographer/annotations/generated/`. They reach the map through a pull
+request: after it merges and the map rebuilds, `status` counts them
+(areas, modules with a summary, entry points inside a tour, flows) and
+marks any whose code changed since as stale, `serve` shows them (a Start
+here page, a Business page, and the summary at the top of each inspector,
+with ⚠ on stale text), and `map_entity`,
+`map_context` and `map_find` show the summary. Where a repository has no
+routes or handlers (a Rust app), tours start from named functions nothing
+in it calls, and `status` shows a tour count. The format is in
+[docs/facts-format.md](docs/facts-format.md#generated-explanations).
+
 ## Publish snapshots from CI (optional)
 
 Teammates without every checkout, and pull-request impact comments, use
@@ -237,9 +280,11 @@ starts, including extractor plugins, mise and detached rebuilds, runs with no
 askpass program and no git terminal prompt: `GIT_TERMINAL_PROMPT=0`, an empty
 `GIT_ASKPASS` and `SSH_ASKPASS_REQUIRE=never`. ssh itself may still ask on
 the terminal a cartographer process is attached to (a passphrase or host
-key, for a fetch your git config sends over ssh); that includes an MCP
-server's background rebuilds, which share the agent's terminal. Credentials
-come from the machine's own git credential helpers (`gh auth setup-git`, a keychain helper)
+key, for a fetch your git config sends over ssh). On macOS and Linux,
+automatic rebuilds, whether a command, an MCP server or `serve` started
+them, run as detached processes in their own session, with no terminal: they
+never prompt in the agent's terminal, and they finish even after the process
+that started them exits. Credentials come from the machine's own git credential helpers (`gh auth setup-git`, a keychain helper)
 or a token. A fetch they can't answer fails, and shows as a failed cycle in
 `status` and `project list`; it never opens a dialog. Two things are outside
 this promise: a credential helper that opens a browser on its own, and a

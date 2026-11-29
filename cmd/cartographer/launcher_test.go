@@ -64,7 +64,9 @@ func TestLaunchersPickTheRightCartographer(t *testing.T) {
 	miseDir := filepath.Join(root, "misebin")
 	os.MkdirAll(miseDir, 0o755)
 	writeMise := func(resolves bool) {
-		body := "#!/bin/sh\n[ \"$1 $2\" = \"which cartographer\" ] || exit 2\n"
+		// The launcher must never let mise install anything (#33): this mise
+		// answers only when auto-install is off.
+		body := "#!/bin/sh\n[ \"$1 $2\" = \"which cartographer\" ] || exit 2\n[ \"$MISE_AUTO_INSTALL\" = 0 ] || { echo 'mise would auto-install' >&2; exit 3; }\n"
 		if resolves {
 			body += "echo '" + good + "'\n"
 		} else {

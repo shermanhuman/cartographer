@@ -63,11 +63,27 @@ Sharing (GitHub Markdown, PDF, SVG):
          (--around <ref> [--depth N] | --context <name> | --table <name> | --annotation <id>)
                               print view through headless Chrome (optional)
 
+Explaining (an agent's cartographer:explain skill runs these):
+  explain todo [project] [--from DIR]... [--kind summary|entry|area|tour|domain|overview] [--batch N]
+                              JSON batches of what has no explanation or a stale one, each
+                              with its mapped commit and fingerprints; --from worktrees'
+                              unmerged explanation files count as written
+  explain add FILE --to DIR [--from DIR]... [--repo NAME] [--model M]
+                              check, stamp and write the explanations in FILE into the
+                              repo worktree DIR (.cartographer/annotations/generated/);
+                              --from: the other repos' worktrees, as todo was given
+  explain list [project] [--from DIR]...
+                              every explanation with its status (generated or stale)
+  explain remove ID... --to DIR
+                              delete explanations whose subject is gone (todo: reason gone)
+  explain reach <entry point id> [project]
+                              a tour start's steps in call-graph order (JSON)
+
 UI:
   serve [--port 7878] [--open]  browse the map at http://127.0.0.1:7878 (loopback only)
 
 Projects (each repo's .cartographer/repo.toml, read from its fetched default branch):
-  project add <member checkout | owner/name> [--yes]
+  project add <member checkout | owner/name> [--yes] [--move]
                               register a project: fetch it, list its members and their checkouts
   project remove <name>       unregister it and delete its maps
   project list                registered projects, members, checkouts and last cycle
@@ -153,8 +169,30 @@ type common struct {
 	around, context, table, annotation, outFile string
 	lang, repo, root, revision, cargoTargetDir  string
 	rustBuildScripts                            bool
-	yes, head                                   bool
+	yes, head, move                             bool
 	from, projectName, anchor                   string
+	froms                                       []string // every --from (explain todo/list)
+	to, kind, model                             string
+	batch                                       int
+}
+
+// fromFlag keeps every --from (explain todo takes several) and the last
+// one (refresh --head takes one).
+type fromFlag struct {
+	all  *[]string
+	last *string
+}
+
+func (f fromFlag) String() string {
+	if f.last == nil {
+		return ""
+	}
+	return *f.last
+}
+func (f fromFlag) Set(v string) error {
+	*f.all = append(*f.all, v)
+	*f.last = v
+	return nil
 }
 
 type refFlags map[string]string
@@ -204,7 +242,7 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.local, "local", false, "snapshot each checkout at its HEAD, located like freshness (siblings, [checkouts]); no fetch, no token")
 	fs.BoolVar(&c.background, "background", false, "with --local: an automatic rebuild; output goes to the workspace's rebuild log in the data dir")
 	fs.Var(&c.refs, "ref", "repo=revision to snapshot instead of the configured ref (repeatable)")
-	fs.IntVar(&c.max, "max", 0, "max diagram nodes (mermaid; default 40)")
+	fs.IntVar(&c.max, "max", 0, "max diagram nodes (mermaid, embed; default 40)")
 	fs.IntVar(&c.port, "port", server.DefaultPort, "serve: port on 127.0.0.1")
 	fs.BoolVar(&c.open, "open", false, "serve: open the browser")
 	fs.BoolVar(&c.pdf, "pdf", false, "export: write a PDF")
@@ -223,8 +261,13 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.rustBuildScripts, "rust-build-scripts", true, "extract: run Rust build scripts and proc macros")
 	fs.StringVar(&c.cargoTargetDir, "cargo-target-dir", "", "extract: cargo's target directory for Rust (default: a throwaway one)")
 	fs.BoolVar(&c.yes, "yes", false, "project add: register without asking")
+	fs.BoolVar(&c.move, "move", false, "project add: move a registered project to another --db store")
 	fs.BoolVar(&c.head, "head", false, "refresh: build the working copies as they are (with --from and its own --db)")
-	fs.StringVar(&c.from, "from", "", "refresh --head: a member checkout of the project to build")
+	fs.Var(fromFlag{&c.froms, &c.from}, "from", "refresh --head: a member checkout of the project to build; explain todo/list: a repo worktree whose explanation files count as written (repeatable)")
+	fs.StringVar(&c.to, "to", "", "explain add: the repo worktree to write the explanation files into")
+	fs.StringVar(&c.kind, "kind", "", "explain todo: summary, entry, area, tour, domain or overview (comma-separated; default all)")
+	fs.IntVar(&c.batch, "batch", 20, "explain todo: items per batch")
+	fs.StringVar(&c.model, "model", "", "explain add: the model that wrote the explanations (generated.model)")
 	fs.StringVar(&c.projectName, "project", "", "project init: the project the repo belongs to")
 	fs.StringVar(&c.anchor, "anchor", "", "project init: the anchor repo (owner/name) holding the member list")
 	return fs
@@ -300,6 +343,15 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w (see `cartographer %s --help`)", cmd, err, cmd)
 	}
+	// --db naming an older schema's default store in the data directory
+	// (carto.db from schema 5 on) means this schema's default store: opening
+	// the old file would rebuild it, and project registrations already
+	// resolve to the new one (#33, R2-n18).
+	if c.db != ":memory:" {
+		if abs, err := filepath.Abs(c.db); err == nil {
+			c.db = store.Resolve(abs)
+		}
+	}
 	if err := checkFormat(cmd, c.format); err != nil {
 		return err
 	}
@@ -316,6 +368,8 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		return nil
 	case "project":
 		return projectCmd(ctx, w, &c, pos)
+	case "explain":
+		return explainCmd(ctx, w, &c, pos)
 	case "refresh":
 		dbSet := os.Getenv("CARTOGRAPHER_DB") != ""
 		fs.Visit(func(f *flag.Flag) { dbSet = dbSet || f.Name == "db" })
@@ -496,12 +550,18 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 				return err
 			}
 			fmt.Fprintf(w, "added local workspace %s (%s) to %s; queries rebuild it when its checkouts move past the map\n", dir, name, userconfig.Path())
+			if cfg, err := userconfig.Load(); err == nil {
+				configWarnings(cfg, errOut)
+			}
 			return nil
 		}
 		if err := userconfig.AddWorkspace(pos[1]); err != nil {
 			return err
 		}
 		fmt.Fprintf(w, "added %s to %s\n", pos[1], userconfig.Path())
+		if cfg, err := userconfig.Load(); err == nil {
+			configWarnings(cfg, errOut)
+		}
 		return nil
 	case "pull":
 		if len(pos) > 0 {
@@ -513,6 +573,7 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		if err != nil {
 			return err
 		}
+		configWarnings(cfg, errOut)
 		if len(cfg.Workspaces) == 0 {
 			return errors.New("no workspaces configured: cartographer pull <owner/name>")
 		}
@@ -547,20 +608,11 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		sess := newSession(&c, s, os.Stderr)
 		sess.Background = true // long-lived: never hold a tool call for a pull
 		// A client that closes stdin ends Serve, and SIGINT/SIGTERM cancel
-		// ctx: either way a running rebuild is cancelled and cleans up (lock,
-		// scratch, plugin processes) before exiting.
+		// ctx.
 		ctx, cancel := withSignals(ctx)
-		if sess.Rebuild != nil {
-			start, wait := backgroundRebuild(ctx, &c, sess, s)
-			sess.Rebuild = start
-			defer wait()
-		}
-		if sess.ProjectRebuild != nil {
-			start, wait := backgroundProject(ctx, &c, sess, s)
-			sess.ProjectRebuild = start
-			defer wait()
-		}
-		defer cancel() // runs before wait
+		// Rebuilds are detached children (newSession): closing the server
+		// leaves a running one to finish and import (#8).
+		defer cancel()
 		return mcpserver.Serve(ctx, mcpserver.Options{Version: version, Prepare: func(ctx context.Context) (*query.Q, error) {
 			q, _, err := sess.Query(ctx)
 			return q, err
@@ -675,7 +727,7 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		if cmd == "mermaid" {
 			out, err = render.Mermaid(ctx, q, pos[0], c.depth, c.max)
 		} else {
-			out, err = render.Embed(ctx, q, pos[0])
+			out, err = render.Embed(ctx, q, pos[0], c.depth, c.max)
 		}
 		if err != nil {
 			return err
@@ -718,9 +770,9 @@ func registeredNames() string {
 	return strings.Join(names, ", ")
 }
 
-// newSession builds a session for cwd. A one-shot command rebuilds through
-// a detached child (spawnRebuild); long-lived ones replace that with
-// backgroundRebuild.
+// newSession builds a session for cwd. Every command, one-shot or
+// long-lived (mcp, serve), rebuilds through a detached child (spawnRebuild,
+// spawnProject), so a rebuild outlives the process that started it.
 func newSession(c *common, s *store.Store, log io.Writer) *session.Session {
 	cwd, _ := os.Getwd()
 	db, _ := filepath.Abs(c.db)

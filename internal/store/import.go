@@ -70,6 +70,9 @@ type importer struct {
 	vocab     map[string]int
 	seenFiles map[string]bool
 	seenCtx   map[string]bool // context ids, unique across facts documents
+	// extraWords are the summary words of generated explanations, indexed
+	// on the entity each is about (not as entities of their own).
+	extraWords map[string][]string
 
 	routes   []routeRow
 	refs     []refRow
@@ -162,6 +165,12 @@ func (im *importer) run() error {
 	im.vocab = map[string]int{}
 	im.seenFiles = map[string]bool{}
 	im.seenCtx = map[string]bool{}
+	im.extraWords = map[string][]string{}
+	for _, a := range im.b.Annotations {
+		if a.Generated != nil && a.About != "" && (a.Kind == "summary" || a.Kind == "area") {
+			im.extraWords[a.About] = append(im.extraWords[a.About], a.Summary)
+		}
+	}
 
 	for _, d := range im.b.Facts {
 		if err := im.definitions(d); err != nil {
@@ -197,6 +206,16 @@ func (im *importer) run() error {
 	if err := im.docs(); err != nil {
 		return err
 	}
+	if err := im.handlerEntities(); err != nil {
+		return err
+	}
+	for _, sk := range im.b.Skipped {
+		repo, _, _ := strings.Cut(sk.File, "/")
+		if err := im.exec(`INSERT INTO notes(snapshot_id, repo, kind, file, message) VALUES (?,?,?,?,?)`, im.sid, repo, "explanation_skipped", sk.File,
+			"generated explanation "+sk.File+" skipped: "+sk.Reason); err != nil {
+			return err
+		}
+	}
 	if err := im.annotations(); err != nil {
 		return err
 	}
@@ -210,7 +229,7 @@ func (im *importer) run() error {
 
 func (im *importer) entity(id, kind, label string, extra ...string) error {
 	words := ident.Words(label)
-	for _, e := range extra {
+	for _, e := range append(extra, im.extraWords[id]...) {
 		words = append(words, ident.Words(e)...)
 	}
 	for _, w := range words {
@@ -602,7 +621,14 @@ type StepStatus struct {
 // needs review. Other cites (modules, tables, files, contexts) are judged on
 // existence alone. Steps that cite nothing don't affect the status.
 func (im *importer) annotations() error {
+	prints := &Prints{Q: im.tx, Snapshot: im.sid, Areas: AreasOf(im.b.Annotations)}
 	for _, a := range im.b.Annotations {
+		if a.Generated != nil {
+			if err := im.generated(prints, a); err != nil {
+				return err
+			}
+			continue
+		}
 		var steps []StepStatus
 		if len(a.Steps) == 0 {
 			st, err := im.stepStatus(a.ID, a.Cites, a.Reviewed)
@@ -634,6 +660,52 @@ func (im *importer) annotations() error {
 		if err := im.entity("ann:"+a.ID, "annotation", a.Title, a.Summary); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// handlerEntities makes each event handler (function|event, D27) a search
+// entity, so its summary's words find it.
+func (im *importer) handlerEntities() error {
+	fns := make([]string, 0, len(im.handlers))
+	for fn := range im.handlers {
+		fns = append(fns, fn)
+	}
+	sort.Strings(fns)
+	for _, fn := range fns {
+		seen := map[string]bool{}
+		for _, h := range im.handlers[fn] {
+			if h.Event == "" || seen[h.Event] {
+				continue
+			}
+			seen[h.Event] = true
+			lbl := fn
+			if f, ok := im.funcs[fn]; ok {
+				lbl = label(f, im.modules)
+			}
+			if err := im.entity(fn+"|"+h.Event, "handler", lbl+"|"+h.Event, h.Event); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// generated stores a generated explanation with its own status (D29: never
+// "reviewed"), and no search entity of its own: its summary words are on
+// the entity it is about (extraWords). An area is a map grouping, so it
+// becomes an entity (kind area) that search and the tools can name.
+func (im *importer) generated(p *Prints, a bundle.Annotation) error {
+	st, err := GeneratedStatus(im.ctx, p, a)
+	if err != nil {
+		return err
+	}
+	if err := im.exec(`INSERT INTO annotations(snapshot_id, id, kind, title, body, status, steps) VALUES (?,?,?,?,?,?,?)`,
+		im.sid, a.ID, a.Kind, a.Title, rawOr(a), st.Status, js([]StepStatus{st})); err != nil {
+		return err
+	}
+	if a.Kind == "area" && a.About != "" {
+		return im.entity(a.About, "area", a.Title)
 	}
 	return nil
 }

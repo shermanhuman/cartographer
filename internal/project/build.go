@@ -368,6 +368,18 @@ func Build(ctx context.Context, o BuildOptions) (*bundle.Manifest, error) {
 				}
 			}
 		}
+		if !t.Settings.Docs.None {
+			if nd := workspace.DocsNotes(name, t.Commit, workspace.UnmatchedDocs(t.files, t.Settings.Docs.Patterns)); nd != nil {
+				for _, n := range nd.Notes {
+					logf("%s: %s", name, n.Message)
+				}
+				rel := fmt.Sprintf("facts/notes/%s.docs.json", name)
+				if err := writeDoc(filepath.Join(out, rel), nd); err != nil {
+					return nil, err
+				}
+				m.Facts = append(m.Facts, rel)
+			}
+		}
 		keys := make([]string, 0, len(exts))
 		for k := range exts {
 			keys = append(keys, k)
@@ -385,6 +397,24 @@ func Build(ctx context.Context, o BuildOptions) (*bundle.Manifest, error) {
 	}
 	if len(images) > 0 {
 		m.Images = images
+	}
+	gen := make([]genTree, len(trees))
+	for i, t := range trees {
+		gen[i] = genTree{t.Name(), t.Commit, t.root, t.files}
+	}
+	notes, err := copyGenerated(out, gen)
+	if err != nil {
+		return nil, err
+	}
+	for _, nd := range notes {
+		for _, n := range nd.Notes {
+			logf("%s: %s", nd.Repo, n.Message)
+		}
+		rel := fmt.Sprintf("facts/notes/%s.explain.json", nd.Repo)
+		if err := writeDoc(filepath.Join(out, rel), nd); err != nil {
+			return nil, err
+		}
+		m.Facts = append(m.Facts, rel)
 	}
 	if o.Version != "" {
 		m.Tools["cartographer"] = o.Version
@@ -566,4 +596,82 @@ func pluginCause(stderr string, err error, root, repo string) error {
 		return errors.New(l)
 	}
 	return err
+}
+
+// genTree is one member's archive, for copyGenerated.
+type genTree struct {
+	name, commit, root string
+	files              []string
+}
+
+// copyGenerated copies each member's generated explanations
+// (.cartographer/annotations/generated/*.json) into the snapshot as
+// annotations/<repo>/generated/. A malformed file, or one repeating an id
+// (of a hand-written annotation or another generated one), is left out
+// with a note in that repo's facts/notes/<repo>.explain.json, never failing
+// the build.
+func copyGenerated(out string, trees []genTree) ([]*facts.Doc, error) {
+	seen := map[string]string{} // annotation id -> where
+	// Hand-written annotations, already copied: their ids win.
+	hand, _ := filepath.Glob(filepath.Join(out, "annotations", "*", "*.json"))
+	sort.Strings(hand)
+	for _, p := range hand {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		var doc struct {
+			Annotations []struct {
+				ID string `json:"id"`
+			} `json:"annotations"`
+		}
+		json.Unmarshal(raw, &doc) // a malformed one fails bundle.Read, as before
+		rel, _ := filepath.Rel(filepath.Join(out, "annotations"), p)
+		for _, a := range doc.Annotations {
+			if _, ok := seen[a.ID]; !ok && a.ID != "" {
+				seen[a.ID] = filepath.ToSlash(rel)
+			}
+		}
+	}
+	var notes []*facts.Doc
+	dir := AnnotationsDir + "/" + bundle.GeneratedDir + "/"
+	for _, t := range trees {
+		var nd *facts.Doc
+		skip := func(f, why string) {
+			if nd == nil {
+				nd = &facts.Doc{FactsVersion: facts.Version, Producer: facts.Producer{Name: "cartographer-explain", Version: "1"}, Repo: t.name, Revision: t.commit}
+			}
+			nd.Notes = append(nd.Notes, facts.Note{Kind: "explanation_skipped", File: f, Message: fmt.Sprintf("generated explanation %s skipped: %s", f, why)})
+		}
+		files := append([]string(nil), t.files...)
+		sort.Strings(files)
+		for _, f := range files {
+			d, file := path.Split(f)
+			if d != dir || !strings.HasSuffix(file, ".json") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(t.root, filepath.FromSlash(f)))
+			if err != nil {
+				skip(f, err.Error())
+				continue
+			}
+			a, err := bundle.ParseGenerated(raw)
+			if err != nil {
+				skip(f, err.Error())
+				continue
+			}
+			if prev, ok := seen[a.ID]; ok {
+				skip(f, fmt.Sprintf("duplicate annotation id %q (also in %s)", a.ID, prev))
+				continue
+			}
+			seen[a.ID] = t.name + "/" + f
+			if err := workspace.CopyFile(filepath.Join(t.root, filepath.FromSlash(f)), filepath.Join(out, "annotations", t.name, bundle.GeneratedDir, file)); err != nil {
+				return nil, err
+			}
+		}
+		if nd != nil {
+			notes = append(notes, nd)
+		}
+	}
+	return notes, nil
 }

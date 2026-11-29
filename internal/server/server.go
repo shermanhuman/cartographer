@@ -109,9 +109,14 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/files", a.with(func(r *http.Request, q *query.Q) (any, error) { return files(r.Context(), q) }))
 	mux.HandleFunc("GET /api/schema", a.with(func(r *http.Request, q *query.Q) (any, error) { return schemaIndex(r.Context(), q) }))
 	mux.HandleFunc("GET /api/annotations", a.with(func(r *http.Request, q *query.Q) (any, error) { return annotations(r.Context(), q) }))
+	mux.HandleFunc("GET /api/start", a.with(func(r *http.Request, q *query.Q) (any, error) { return start(r.Context(), q) }))
 	mux.HandleFunc("GET /api/status", a.with(a.status))
 	mux.HandleFunc("GET /api/entity/{id...}", a.with(func(r *http.Request, q *query.Q) (any, error) {
-		return entity(r.Context(), q, r.PathValue("id"))
+		v, err := entity(r.Context(), q, r.PathValue("id"))
+		if err == nil {
+			err = withExplanations(r.Context(), q, v)
+		}
+		return v, err
 	}))
 	mux.HandleFunc("GET /api/graph", a.with(func(r *http.Request, q *query.Q) (any, error) {
 		depth, _ := strconv.Atoi(r.URL.Query().Get("depth"))
@@ -121,7 +126,7 @@ func New(o Options) http.Handler {
 		return pathView(r.Context(), q, r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 	}))
 	mux.HandleFunc("GET /api/embed", a.text(func(r *http.Request, q *query.Q) (string, error) {
-		return render.Embed(r.Context(), q, r.URL.Query().Get("id"))
+		return render.Embed(r.Context(), q, r.URL.Query().Get("id"), 0, 0)
 	}))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown API endpoint "+r.URL.Path)
@@ -395,7 +400,7 @@ func (a *api) status(r *http.Request, q *query.Q) (any, error) {
 		return nil, fmt.Errorf("status: coverage: %w", err)
 	}
 	review := obj{}
-	rows, err := db.QueryContext(ctx, `SELECT status, count(*) FROM annotations WHERE snapshot_id = ? GROUP BY 1`, q.Snapshot)
+	rows, err := db.QueryContext(ctx, `SELECT status, count(*) FROM annotations WHERE snapshot_id = ? AND json_extract(body, '$.generated') IS NULL GROUP BY 1`, q.Snapshot)
 	if err != nil {
 		return nil, err
 	}

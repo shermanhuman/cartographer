@@ -70,6 +70,48 @@ func TestProjectCommands(t *testing.T) {
 	if out := cli(t, db, "project", "add", co, "--yes"); !strings.Contains(out, "project solo is already registered") {
 		t.Errorf("add over a registration says nothing:\n%s", out)
 	}
+	// #34: another --db must not silently move the registration.
+	other := filepath.Join(t.TempDir(), "other.db")
+	if err := run(context.Background(), []string{"project", "add", co, "--yes", "--db", other}, &buf); err == nil || !strings.Contains(err.Error(), "Pass --move") || !strings.Contains(err.Error(), "registered against store "+store.Resolve(db)) {
+		t.Errorf("add against another store without --move: %v", err)
+	}
+	// The same store through a symlinked directory is the same store.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Dir(db), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(context.Background(), []string{"project", "add", co, "--yes", "--db", filepath.Join(link, filepath.Base(db))}, &buf); err != nil {
+		t.Errorf("add against the same store through a symlink: %v", err)
+	}
+	if reg, err := project.Load(project.StateDir(), "solo"); err != nil || reg.Store != store.Resolve(db) {
+		t.Fatalf("refused add changed the registration: %+v %v", reg, err)
+	}
+	cli(t, other, "project", "add", co, "--yes", "--move")
+	if reg, err := project.Load(project.StateDir(), "solo"); err != nil || reg.Store != store.Resolve(other) {
+		t.Fatalf("--move didn't move it: %+v %v", reg, err)
+	}
+	cli(t, db, "project", "add", co, "--yes", "--move")
+	// A refresh into another store refuses and advises a command; running
+	// that command as written (plus --yes) moves the project there.
+	err := run(context.Background(), []string{"refresh", "solo", "--db", other}, &buf)
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	i := strings.Index(msg, "`cartographer project add ")
+	j := strings.LastIndex(msg, "`")
+	if i < 0 || j <= i {
+		t.Fatalf("refresh into another store gave no command to run: %v", err)
+	}
+	advised := strings.Fields(msg[i+len("`cartographer ") : j])
+	var advisedOut bytes.Buffer
+	if err := run(context.Background(), append(advised, "--yes"), &advisedOut); err != nil {
+		t.Fatalf("the advised command %q failed: %v\n%s", advised, err, advisedOut.String())
+	}
+	if reg, err := project.Load(project.StateDir(), "solo"); err != nil || reg.Store != store.Resolve(other) {
+		t.Fatalf("the advised command didn't move the project: %+v %v", reg, err)
+	}
+	cli(t, db, "project", "add", co, "--yes", "--move")
 	if out := cli(t, db, "project", "list"); !strings.Contains(out, "solo (anchor acme/solo)") || !strings.Contains(out, "never built") {
 		t.Errorf("list:\n%s", out)
 	}
@@ -286,5 +328,37 @@ func TestStartFailureWaitsForTheLock(t *testing.T) {
 	}
 	if _, err := os.Stat(project.Dir(sd, "solo")); err == nil {
 		t.Error("a start failure after remove recreated the project's state directory")
+	}
+}
+
+// #33 (R2-n18): from schema 5 on, --db <data>/carto.db (the older schema's
+// default file) is this schema's store: add, then refresh, builds into it
+// instead of looping on "registered against another store".
+func TestOldDefaultStoreNameMeansCurrentStore(t *testing.T) {
+	co, _ := cliProject(t)
+	data := t.TempDir()
+	t.Setenv("CARTOGRAPHER_DATA", data)
+	defer store.SetSchemaVersionForTest(5)()
+	old := filepath.Join(data, "carto.db")
+	cli(t, old, "project", "add", co, "--yes")
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"refresh", "solo", "--db", old}, &out); err != nil {
+		t.Fatalf("refresh --db %s: %v\n%s", old, err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(data, "carto-v5.db")); err != nil {
+		t.Errorf("no carto-v5.db store: %v", err)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Errorf("the old schema's file %s was created or opened", old)
+	}
+}
+
+// R2-M2 (#42): --db :memory: stays the in-memory store, never a file.
+func TestMemoryStoreStaysInMemory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var out bytes.Buffer
+	run(context.Background(), []string{"snapshots", "--db", ":memory:"}, &out)
+	if _, err := os.Stat(":memory:"); err == nil {
+		t.Error("--db :memory: wrote a file named :memory:")
 	}
 }

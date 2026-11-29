@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/shermanhuman/cartographer/internal/bundle"
+	"github.com/shermanhuman/cartographer/internal/facts"
 	"github.com/shermanhuman/cartographer/internal/output"
 	"github.com/shermanhuman/cartographer/internal/store"
 )
@@ -271,4 +273,53 @@ func TestTableShowsItsKind(t *testing.T) {
 	markView(t, q.S.DB, "public.customers")
 	has(t, render(t)(q.Table(ctx, "public.customers")), "TBL public.customers [view]")
 	has(t, render(t)(q.Table(ctx, "public.orders")), "TBL public.orders\n")
+}
+
+// A Go method's label is its package and name (server.Handle/2); its id
+// carries the receiver type. Type.Method resolves by that, not by search.
+func TestResolveGoMethodByType(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	b := &bundle.Bundle{Manifest: bundle.Manifest{SnapshotFormat: bundle.Format, ID: "snapshot-go", Workspace: "w", CreatedAt: "2026-11-28T00:00:00Z",
+		Repos: []bundle.Repo{{Name: "api", URL: "https://github.com/acme/api", Revision: "r"}}}}
+	fn := func(id, name string, arity int) facts.Function {
+		return facts.Function{ID: id, Name: name, Module: "api:internal/server", Arity: arity, MinArity: arity, File: "internal/server/server.go", Line: 1}
+	}
+	b.Facts = []*facts.Doc{{FactsVersion: 3, Producer: facts.Producer{Name: "t", Version: "1"}, Repo: "api",
+		Modules: []facts.Module{{ID: "api:internal/server", Name: "internal/server", File: "internal/server/server.go", Line: 1, Language: "go"}},
+		Functions: []facts.Function{
+			fn("api:internal/server.Server.Handle/2", "Handle", 2),
+			fn("api:internal/server.Client.Handle/2", "Handle", 2),
+			fn("api:internal/server.Handle/1", "Handle", 1),
+		}}, {FactsVersion: 3, Producer: facts.Producer{Name: "t", Version: "1"}, Repo: "api",
+		// A function named like a folder on its path (R1-M1): Card is
+		// still one entity, not every function under Card/.
+		Functions: []facts.Function{
+			{ID: "api:src/components/Card/index.tsx:Card/0", Name: "Card", File: "src/components/Card/index.tsx", Line: 1},
+			{ID: "api:src/components/Card/index.tsx:(top)/0", Name: "(top)", File: "src/components/Card/index.tsx", Line: 1},
+			{ID: "api:src/components/Card/helpers.ts:fmt/0", Name: "fmt", File: "src/components/Card/helpers.ts", Line: 1},
+		}}}
+	if err := s.ImportBundle(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	q, err := New(context.Background(), s, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for ref, want := range map[string]string{
+		"Server.Handle":                   "api:internal/server.Server.Handle/2",
+		"Server.Handle/2":                 "api:internal/server.Server.Handle/2",
+		"server.Client.Handle":            "api:internal/server.Client.Handle/2",
+		"internal/server.Client.Handle/2": "api:internal/server.Client.Handle/2",
+		"Card":                            "api:src/components/Card/index.tsx:Card/0",
+	} {
+		e, err := q.Resolve(ctx, ref)
+		if err != nil || e.ID != want {
+			t.Errorf("Resolve(%q) = %v, %v; want %s", ref, e, err, want)
+		}
+	}
 }

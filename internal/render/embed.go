@@ -13,9 +13,10 @@ const maxSourceLinks = 25
 
 // Embed renders GitHub issue Markdown for one entity: a title, a summary
 // table, a Mermaid neighbourhood and source links pinned to the snapshot's
-// repository revisions, ending with the map provenance footer.
-func Embed(ctx context.Context, q *query.Q, ref string) (string, error) {
-	nb, err := buildNeighbourhood(ctx, q, ref, 1, DefaultMaxNodes)
+// repository revisions, ending with the map provenance footer. depth and
+// max bound the diagram as in Mermaid (0 for the defaults).
+func Embed(ctx context.Context, q *query.Q, ref string, depth, max int) (string, error) {
+	nb, err := buildNeighbourhood(ctx, q, ref, depth, max)
 	if err != nil {
 		return "", err
 	}

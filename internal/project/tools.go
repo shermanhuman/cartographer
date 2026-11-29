@@ -250,9 +250,11 @@ func miseFree(env []string) []string {
 var installDeps = map[string][]string{"elixir": {"erlang"}, "npm:typescript": {"node"}}
 
 // ensure installs t when mise doesn't have it and returns its bin paths.
-// prior holds the tools already ensured in the same set, at the versions
-// mise has installed; the install names t's installDeps from prior, so an
-// exact installed version is named and mise installs nothing new for it.
+// prior holds only install dependencies (installDeps) already ensured in
+// the same set, as pinned. When t needs installing, the install names
+// those of them t depends on at the version mise has installed (a prefix
+// pin, erlang 28, named as is would install a newer 28.x); the version is
+// looked up only then.
 func (m *Mise) ensure(ctx context.Context, t Tool, prior []Tool) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -267,13 +269,17 @@ func (m *Mise) ensure(ctx context.Context, t Tool, prior []Tool) ([]string, erro
 		if timeout == 0 {
 			timeout = DefaultInstallTimeout
 		}
-		ictx, cancel := context.WithTimeout(ctx, timeout)
 		args := []string{"install"}
 		for _, p := range prior {
 			if slices.Contains(installDeps[t.Name], p.Name) {
-				args = append(args, p.Spec())
+				v, err := m.installedVersion(ctx, p)
+				if err != nil {
+					return nil, err
+				}
+				args = append(args, Tool{Name: p.Name, Version: v}.Spec())
 			}
 		}
+		ictx, cancel := context.WithTimeout(ctx, timeout)
 		_, err := m.mise(ictx, append(args, t.Spec())...)
 		cancel()
 		if err != nil {
@@ -321,8 +327,8 @@ func (m *Mise) Env(ctx context.Context, tools []Tool) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if prior, err = m.addPrior(ctx, prior, t); err != nil {
-			return nil, err
+		if isInstallDep(t.Name) {
+			prior = append(prior, t)
 		}
 		bins = append(bins, p...)
 		owned[t.Spec()] = p
@@ -380,30 +386,25 @@ func (m *Mise) Install(ctx context.Context, tools []Tool) error {
 		if _, err := m.ensure(ctx, t, prior); err != nil {
 			return err
 		}
-		var err error
-		if prior, err = m.addPrior(ctx, prior, t); err != nil {
-			return err
+		if isInstallDep(t.Name) {
+			prior = append(prior, t)
 		}
 	}
 	return nil
 }
 
-// addPrior appends t, just ensured, to prior when another tool's install
-// needs it, at the version mise has installed: a prefix pin (erlang 28)
-// named in a later `mise install` would otherwise install a newer 28.x.
-func (m *Mise) addPrior(ctx context.Context, prior []Tool, t Tool) ([]Tool, error) {
-	if !isInstallDep(t.Name) {
-		return prior, nil
-	}
+// installedVersion is the version mise has installed for t's pin
+// (`mise latest --installed`): erlang@28 -> 28.3.1.
+func (m *Mise) installedVersion(ctx context.Context, t Tool) (string, error) {
 	out, err := m.mise(ctx, "latest", "--installed", t.Spec())
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	v := strings.TrimSpace(out)
 	if v == "" || strings.ContainsAny(v, " \n") {
-		return nil, fmt.Errorf("%s: mise names no installed version (%q)", t.Spec(), v)
+		return "", fmt.Errorf("%s: mise names no installed version (%q)", t.Spec(), v)
 	}
-	return append(prior, Tool{Name: t.Name, Version: v}), nil
+	return v, nil
 }
 
 func isInstallDep(name string) bool {
@@ -430,13 +431,9 @@ func (m *Mise) ResolveInstalled(ctx context.Context, tools []Tool) ([]Tool, erro
 			got[t.Spec()] = t.Version
 			continue
 		}
-		out, err := m.mise(ctx, "latest", "--installed", t.Spec())
+		v, err := m.installedVersion(ctx, t)
 		if err != nil {
 			return nil, err
-		}
-		v := strings.TrimSpace(out)
-		if v == "" || strings.ContainsAny(v, " \n") {
-			return nil, fmt.Errorf("%s: mise names no installed version (%q)", t.Spec(), v)
 		}
 		got[t.Spec()] = v
 	}

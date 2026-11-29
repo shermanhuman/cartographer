@@ -25,6 +25,11 @@ cache_key = ["priv/repo/migrations", "mix.lock", "config/config.exs", "config/te
 
 ## Annotations: `.cartographer/annotations/*.json`
 
+Generated explanations (summaries, areas, tours, the business view) live
+apart in `.cartographer/annotations/generated/`, written by the
+`cartographer:explain` skill through `cartographer explain add`; don't edit
+them by hand (see `docs/facts-format.md`, Generated explanations).
+
 Hand-written journeys and notes that cite map entities by id. Ids are
 unique across the project. `cartographer review <id>` stamps the cited
 code's current fingerprints into the file; when that code changes, the
