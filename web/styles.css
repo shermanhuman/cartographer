@@ -86,12 +86,9 @@ button[hidden],
   text-decoration: none;
 }
 .brand-mark {
-  font-size: var(--type-display-font-size);
-  font-weight: var(--weight-bold);
-  line-height: 1;
-}
-.brand-mark span {
-  color: var(--link);
+  flex: none;
+  width: var(--space-8);
+  height: var(--space-8);
 }
 .brand small {
   display: block;

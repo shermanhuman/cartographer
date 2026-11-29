@@ -9,7 +9,7 @@ tag's `export/` folder; don't edit them here, copy a newer tag instead.
 |---|---|
 | `tokens.css` | `export/ui/tokens.css`: the colour roles; night (plum) on `:root`, day under `[data-theme="light"]` |
 | `brand.css` | `export/ui/brand.css`: type, spacing, radius |
-| `favicon.svg` | `export/favicon/favicon.svg` |
+| `favicon.svg` | `export/favicon/favicon.svg`; also the leaf mark in the header |
 | `fonts/manrope.css`, `fonts/Manrope-Variable.woff2`, `fonts/OFL.txt` | Manrope, SIL Open Font License 1.1 |
 | `fonts/jetbrains-mono-nl.css`, `fonts/JetBrainsMonoNL-*.woff2`, `fonts/OFL-JetBrainsMono.txt` | JetBrains Mono NL, SIL Open Font License 1.1 |
 
