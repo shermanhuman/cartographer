@@ -10,6 +10,7 @@ tag's `export/` folder; don't edit them here, copy a newer tag instead.
 | `tokens.css` | `export/ui/tokens.css`: the colour roles; night (plum) on `:root`, day under `[data-theme="light"]` |
 | `brand.css` | `export/ui/brand.css`: type, spacing, radius |
 | `favicon.svg` | `export/favicon/favicon.svg` |
+| `mapleset-leaf-butter.svg`, `mapleset-leaf-plum.svg` | `export/lockup/mapleset-leaf-{butter,plum}.svg`: the header's mark, butter on night and plum on day, at 1x |
 | `fonts/manrope.css`, `fonts/Manrope-Variable.woff2`, `fonts/OFL.txt` | Manrope, SIL Open Font License 1.1 |
 | `fonts/jetbrains-mono-nl.css`, `fonts/JetBrainsMonoNL-*.woff2`, `fonts/OFL-JetBrainsMono.txt` | JetBrains Mono NL, SIL Open Font License 1.1 |
 

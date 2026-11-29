@@ -801,14 +801,21 @@ defmodule Cartographer.ElixirExtractTest do
       # Sigil names are uppercase letters only.
       sigil = fn i -> for <<d <- "#{tag}#{i}">>, into: "ZZ", do: <<d - ?0 + ?A>> end
 
-      source =
+      source = fn tag, names ->
         "defmodule ZzMod#{tag} do\n" <>
           Enum.map_join(Enum.with_index(names), "\n", fn {n, i} ->
             "  def #{n}(#{n}_arg, #{n}_kw: 1), do: Zz#{tag}#{i}.#{n}(:#{n}, ~#{sigil.(i)}\"x\", \"#{n}\": 1)"
           end) <> "\nend\n"
+      end
+
+      # Warm up first: the first build to reach a code path loads modules,
+      # and loading adds their atoms, which would count against the budget
+      # when the random order runs this test early.
+      warm = System.unique_integer([:positive])
+      build(repo: "fixture", root: tmp_root(%{"lib/warm.ex" => source.(warm, ["zz_#{warm}_1"])}))
 
       before = :erlang.system_info(:atom_count)
-      doc = build(repo: "fixture", root: tmp_root(%{"lib/many.ex" => source}))
+      doc = build(repo: "fixture", root: tmp_root(%{"lib/many.ex" => source.(tag, names)}))
       assert doc.notes == []
       assert length(doc.functions) == 1000
       assert :erlang.system_info(:atom_count) - before < 200

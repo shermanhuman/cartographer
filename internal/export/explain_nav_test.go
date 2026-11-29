@@ -100,9 +100,14 @@ func TestExplainPagesInTheBrowser(t *testing.T) {
 	tctx, cancelT := context.WithTimeout(cctx, 60*time.Second)
 	defer cancelT()
 
-	// open loads a page and waits until it has rendered.
+	// open loads a page and waits until it has rendered. It goes through
+	// about:blank first: a change of hash alone doesn't reload the page, so
+	// body.dataset.ready would still be set from the page before.
 	open := func(query, hash string) {
 		t.Helper()
+		if err := chromedp.Do(tctx, chromedp.Navigate("about:blank")); err != nil {
+			t.Fatal(err)
+		}
 		if err := chromedp.Do(tctx, chromedp.Navigate(srv.URL+"/"+query+"#"+hash)); err != nil {
 			t.Fatal(err)
 		}
@@ -257,6 +262,9 @@ func TestExplainDefaultsAndErrors(t *testing.T) {
 	defer cancelT()
 	open := func(hash string) {
 		t.Helper()
+		if err := chromedp.Do(tctx, chromedp.Navigate("about:blank")); err != nil {
+			t.Fatal(err)
+		}
 		if err := chromedp.Do(tctx, chromedp.Navigate(srv.URL+"/#"+hash)); err != nil {
 			t.Fatal(err)
 		}
