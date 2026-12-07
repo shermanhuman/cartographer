@@ -285,21 +285,24 @@ func (r *Runner) digest(ctx context.Context, inputs []Input) string {
 		for _, t := range toolsOf(in) {
 			fmt.Fprintf(h, "  tool %s\n", t.Spec())
 		}
+		for _, s := range in.skipped() {
+			fmt.Fprintf(h, "  skip %s\n", s)
+		}
 		hexDigestLines(ctx, h, in)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
 // toolsOf lists the tools a member's extractors (and schema step) name;
-// missing pins fail later, at the build.
+// a step that can't run (StepPins.Err) names none: the build skips it.
 func toolsOf(in Input) []Tool {
 	var out []Tool
 	for _, s := range in.Settings.Extract {
-		ts, _ := ExtractorTools(s, in.Pins)
+		ts, _ := in.stepTools(s)
 		out = append(out, ts...)
 	}
 	if in.Settings.Schema != nil {
-		ts, _ := SchemaTools(in.Settings.Schema, in.Pins)
+		ts, _ := in.stepTools("schema")
 		out = append(out, ts...)
 	}
 	return out
@@ -447,7 +450,7 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 			return nil, err
 		}
 		in.Settings = s
-		pins, err := ResolvePins(func(p string) ([]byte, error) { return ReadAt(ctx, in.Path, in.Commit, p) })
+		pins, err := ReadStepPins(func(p string) ([]byte, error) { return ReadAt(ctx, in.Path, in.Commit, p) }, s)
 		if err != nil {
 			return nil, &StepError{in.Repo, in.Commit, "tools", err}
 		}
@@ -461,7 +464,7 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 	return inputs, nil
 }
 
-// resolvePins replaces each repo pin a member's extractors use with the
+// resolvePins replaces each repo pin a member's steps use with the
 // concrete version mise runs for it, so the inputs digest and the manifest
 // name what actually ran. It installs nothing (installTools does): a tool
 // mise doesn't have keeps its pin as written, as does one that can't be
@@ -471,21 +474,30 @@ func (r *Runner) resolvePins(ctx context.Context, in *Input) {
 		return
 	}
 	var pinned []Tool
-	for _, t := range toolsOf(*in) {
-		if in.Pins[t.Name] == t.Version && !slices.ContainsFunc(pinned, func(p Tool) bool { return p.Name == t.Name }) {
-			pinned = append(pinned, t)
+	for _, sp := range in.Pins {
+		for l, v := range sp.Pins {
+			if t := (Tool{Name: l, Version: v}); !slices.Contains(pinned, t) {
+				pinned = append(pinned, t)
+			}
 		}
 	}
 	if len(pinned) == 0 {
 		return
 	}
+	sort.Slice(pinned, func(i, j int) bool { return pinned[i].Spec() < pinned[j].Spec() })
 	res, err := r.Mise.ResolveInstalled(ctx, pinned)
 	if err != nil {
 		r.logf("%s: tools: %v", in.Name(), err)
 		return
 	}
-	for _, t := range res {
-		in.Pins[t.Name] = t.Version
+	got := map[Tool]string{}
+	for i, t := range res {
+		got[pinned[i]] = t.Version
+	}
+	for _, sp := range in.Pins {
+		for l, v := range sp.Pins {
+			sp.Pins[l] = got[Tool{Name: l, Version: v}]
+		}
 	}
 }
 
@@ -507,12 +519,6 @@ func (r *Runner) installTools(ctx context.Context, inputs []Input) {
 		}
 		r.resolvePins(ctx, in)
 	}
-}
-
-// ResolvePins is the one place a member's language versions come from:
-// the repo's own pin files (Pins).
-func ResolvePins(read func(string) ([]byte, error)) (map[string]string, error) {
-	return Pins(read)
 }
 
 // checkMember fails closed on a member that doesn't line up with the
@@ -625,13 +631,13 @@ func (r *Runner) Head(ctx context.Context, from string) (Result, error) {
 		if err := checkMember(ms, spec.Repo, "", as.Project, anchor); err != nil {
 			return Result{}, err
 		}
-		pins, err := ResolvePins(func(p string) ([]byte, error) {
+		pins, err := ReadStepPins(func(p string) ([]byte, error) {
 			b, err := os.ReadFile(filepath.Join(m.Path, filepath.FromSlash(p)))
 			if errors.Is(err, os.ErrNotExist) {
 				return nil, ErrNoFile
 			}
 			return b, err
-		})
+		}, ms)
 		if err != nil {
 			return Result{}, &StepError{spec.Repo, "", "tools", err}
 		}

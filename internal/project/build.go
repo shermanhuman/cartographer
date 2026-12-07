@@ -32,10 +32,37 @@ type Input struct {
 	Commit   string
 	Head     bool // map the working copy at Path, uncommitted files included
 	Settings *Settings
-	Pins     map[string]string
+	// Pins are each step's language versions (ReadStepPins), keyed by
+	// extractor name or "schema".
+	Pins map[string]StepPins
 	// toolsErr is a failed install of one of its tools (installTools): the
 	// tools step reports it instead of installing again.
 	toolsErr error
+}
+
+// stepTools are the tools step runs with (ExtractorTools, SchemaTools),
+// or why it can't run.
+func (in Input) stepTools(step string) ([]Tool, error) {
+	sp := in.Pins[step]
+	if sp.Err != nil {
+		return nil, sp.Err
+	}
+	if step == "schema" {
+		return SchemaTools(in.Settings.Schema, sp.Pins)
+	}
+	return ExtractorTools(step, sp.Pins)
+}
+
+// skipped lists the steps that can't run, sorted.
+func (in Input) skipped() []string {
+	var out []string
+	for step, sp := range in.Pins {
+		if sp.Err != nil {
+			out = append(out, step)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // StepError is a build that stopped at one repo's step.
@@ -166,13 +193,7 @@ func Build(ctx context.Context, o BuildOptions) (*bundle.Manifest, error) {
 	// toolEnv names the tools an extractor (or the schema step) runs with,
 	// records them in the manifest and returns its environment.
 	toolEnv := func(t tree, step string) ([]string, error) {
-		var tools []Tool
-		var err error
-		if step == "schema" {
-			tools, err = SchemaTools(t.Settings.Schema, t.Pins)
-		} else {
-			tools, err = ExtractorTools(step, t.Pins)
-		}
+		tools, err := t.stepTools(step)
 		if err == nil {
 			err = t.toolsErr
 		}
@@ -204,6 +225,26 @@ func Build(ctx context.Context, o BuildOptions) (*bundle.Manifest, error) {
 		return append([]string{p}, argv[1:]...), nil
 	}
 
+	// skip notes a step that can't run (StepPins.Err): it is left out of
+	// the map, logged, and noted in its repo's tools notes, which status
+	// lists.
+	skips := map[string]*facts.Doc{}
+	skip := func(t tree, step string) bool {
+		sp := t.Pins[step]
+		if sp.Err == nil {
+			return false
+		}
+		msg := fmt.Sprintf("%s: skipped: %v", step, sp.Err)
+		logf("%s: warning: %s", t.Name(), msg)
+		d := skips[t.Name()]
+		if d == nil {
+			d = &facts.Doc{FactsVersion: facts.Version, Producer: facts.Producer{Name: "cartographer-tools", Version: "1"}, Repo: t.Name(), Revision: t.Commit}
+			skips[t.Name()] = d
+		}
+		d.Notes = append(d.Notes, facts.Note{Kind: "extractor_skipped", File: strings.Join(sp.From, ","), Message: msg})
+		return true
+	}
+
 	schemaFacts := ""
 	var schemaRepo *tree
 	for i := range trees {
@@ -214,7 +255,7 @@ func Build(ctx context.Context, o BuildOptions) (*bundle.Manifest, error) {
 			schemaRepo = &trees[i]
 		}
 	}
-	if t := schemaRepo; t != nil {
+	if t := schemaRepo; t != nil && !skip(*t, "schema") {
 		sc := t.Settings.Schema
 		env, err := toolEnv(*t, "schema")
 		if err != nil {
@@ -292,6 +333,9 @@ func Build(ctx context.Context, o BuildOptions) (*bundle.Manifest, error) {
 					return nil, &StepError{t.Repo, t.Commit, step, err}
 				}
 			default:
+				if skip(t, ex) {
+					continue
+				}
 				env, err := toolEnv(t, ex)
 				if err != nil {
 					return nil, err
@@ -337,6 +381,13 @@ func Build(ctx context.Context, o BuildOptions) (*bundle.Manifest, error) {
 				continue
 			}
 			if err := writeDoc(filepath.Join(out, rel), doc); err != nil {
+				return nil, err
+			}
+			m.Facts = append(m.Facts, rel)
+		}
+		if d := skips[name]; d != nil {
+			rel := fmt.Sprintf("facts/notes/%s.tools.json", name)
+			if err := writeDoc(filepath.Join(out, rel), d); err != nil {
 				return nil, err
 			}
 			m.Facts = append(m.Facts, rel)

@@ -122,8 +122,8 @@ the same map. The header says what's mapped and how your checkout differs:
 map 7f3c9a1e · main as fetched 6 min ago · your checkout: fix/dialer, 2 ahead, 1 uncommitted, 3 files differ from the map
 ```
 
-If anything fails (a member missing, settings that don't parse, an
-extractor error), nothing is imported: the previous map keeps answering and
+If anything else fails (a member missing, settings that don't parse, a
+tool that won't install, an extractor error), nothing is imported: the previous map keeps answering and
 the header names the repository, the step and the log. A failed set of
 inputs is retried after six hours, when a fetch finds a new commit (the next
 fetch, up to 15 minutes after the push), or by `cartographer refresh`. Turn automatic rebuilds off with `--no-rebuild`,
@@ -131,7 +131,16 @@ fetch, up to 15 minutes after the push), or by `cartographer refresh`. Turn auto
 
 Building needs [mise](https://mise.jdx.dev): each extractor runs with the
 language version its repository pins (`mise.toml`, `.mise.toml` or
-`.tool-versions`), and the indexers (scip-go, rust-analyzer), PostgreSQL and
+`.tool-versions`), read from the nearest of those files at or above each of
+its source roots, up to the repository root, the nearer file winning
+language by language (as mise layers them). The Elixir extractor and the
+schema step read from `source_roots` (default `lib`), so an app in `board/`
+with `source_roots = ["board/lib"]` runs on `board/mise.toml`'s Erlang and
+Elixir; Go and Rust read the root's. An extractor whose language no such
+file pins can't run: the build skips it, logs a warning, and `status` names
+it, why, and the source roots it looked from, under `extractor notes`
+(its coverage row says `extractor skipped`); the rest of the map is
+imported. The indexers (scip-go, rust-analyzer), PostgreSQL and
 the Node and TypeScript compiler used for JavaScript and TypeScript are pinned by the cartographer
 release. No other mise configuration is read. A tool mise doesn't have yet
 is installed before the build starts, each install with its own 30-minute
