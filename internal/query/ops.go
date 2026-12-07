@@ -1063,24 +1063,34 @@ func (q *Q) unreachedHandlers(ctx context.Context, d *output.Doc) {
 
 // extractorNotes lists the extractors' notes per repo and kind (a template
 // that didn't parse, a config that fell back, a skipped minified file), with
-// the first file of each.
+// the first file of each. An extractor the build skipped (extractor_skipped)
+// gets a line of its own, its message: which one, why, and the source roots
+// it looked from.
 func (q *Q) extractorNotes(ctx context.Context, d *output.Doc) {
-	rows, err := q.S.DB.QueryContext(ctx, `SELECT repo, kind, count(*), COALESCE(min(NULLIF(file, '')), '') FROM notes WHERE snapshot_id = ?
-	  GROUP BY repo, kind ORDER BY repo, kind`, q.Snapshot)
+	rows, err := q.S.DB.QueryContext(ctx, `SELECT repo, kind, count(*), COALESCE(min(NULLIF(file, '')), ''), CASE WHEN kind = 'extractor_skipped' THEN group_concat(message, char(10)) ELSE '' END
+	  FROM notes WHERE snapshot_id = ? GROUP BY repo, kind ORDER BY repo, kind`, q.Snapshot)
 	if err != nil {
 		return
 	}
 	defer rows.Close()
 	first := true
 	for rows.Next() {
-		var repo, kind, file string
+		var repo, kind, file, msgs string
 		var n int
-		if rows.Scan(&repo, &kind, &n, &file) != nil {
+		if rows.Scan(&repo, &kind, &n, &file, &msgs) != nil {
 			return
 		}
 		if first {
 			d.L("extractor notes")
 			first = false
+		}
+		if kind == "extractor_skipped" {
+			ms := strings.Split(msgs, "\n")
+			sort.Strings(ms)
+			for _, m := range ms {
+				d.L("  %-26s ⚠ %s", repo, m)
+			}
+			continue
 		}
 		line := fmt.Sprintf("  %-26s %s ×%d", repo, kind, n)
 		if file != "" {
