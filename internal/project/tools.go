@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -66,14 +68,23 @@ func (t Tool) Bin() string {
 	return t.Name
 }
 
-// pinFiles are a repo's tool pin files, in the order they are consulted.
+// pinFiles are a directory's tool pin files, in the order they are
+// consulted.
 var pinFiles = []string{"mise.toml", ".mise.toml", ".tool-versions"}
 
-// Pins reads the language versions (Languages) a repo pins in its own
-// mise.toml, .mise.toml or .tool-versions (the first that names a language
-// wins). read returns ErrNoFile for a missing file. A table pin gives its
-// version; an array its first entry.
+// Pins reads the language versions (Languages) a repo pins at its root
+// (PinsAt with dir "").
 func Pins(read func(path string) ([]byte, error)) (map[string]string, error) {
+	return PinsAt(read, "")
+}
+
+// PinsAt reads the language versions (Languages) pinned for dir (a path
+// relative to the repo root, "" for the root): the pin files in dir and
+// each directory above it up to the repo root, the nearest naming a
+// language winning (as mise layers them), and within one directory
+// mise.toml, .mise.toml, then .tool-versions. read returns ErrNoFile for a
+// missing file. A table pin gives its version; an array its first entry.
+func PinsAt(read func(path string) ([]byte, error), dir string) (map[string]string, error) {
 	pins := map[string]string{}
 	set := func(lang, v string) {
 		if lang == "nodejs" {
@@ -83,35 +94,162 @@ func Pins(read func(path string) ([]byte, error)) (map[string]string, error) {
 			pins[lang] = v
 		}
 	}
-	for _, f := range pinFiles {
-		b, err := read(f)
-		if errors.Is(err, ErrNoFile) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if f == ".tool-versions" {
-			sc := bufio.NewScanner(bytes.NewReader(b))
-			for sc.Scan() {
-				line, _, _ := strings.Cut(sc.Text(), "#")
-				if fs := strings.Fields(line); len(fs) >= 2 {
-					set(fs[0], fs[1])
-				}
+	for _, d := range dirsUp(dir) {
+		for _, f := range pinFiles {
+			p := path.Join(d, f)
+			b, err := read(p)
+			if errors.Is(err, ErrNoFile) {
+				continue
 			}
-			continue
-		}
-		var doc struct {
-			Tools map[string]any `toml:"tools"`
-		}
-		if _, err := toml.Decode(string(b), &doc); err != nil {
-			return nil, fmt.Errorf("%s: %w", f, err)
-		}
-		for k, v := range doc.Tools {
-			set(k, pinVersion(v))
+			if err != nil {
+				return nil, err
+			}
+			if f == ".tool-versions" {
+				sc := bufio.NewScanner(bytes.NewReader(b))
+				for sc.Scan() {
+					line, _, _ := strings.Cut(sc.Text(), "#")
+					if fs := strings.Fields(line); len(fs) >= 2 {
+						set(fs[0], fs[1])
+					}
+				}
+				continue
+			}
+			var doc struct {
+				Tools map[string]any `toml:"tools"`
+			}
+			if _, err := toml.Decode(string(b), &doc); err != nil {
+				return nil, fmt.Errorf("%s: %w", p, err)
+			}
+			for k, v := range doc.Tools {
+				set(k, pinVersion(v))
+			}
 		}
 	}
 	return pins, nil
+}
+
+// dirsUp is dir and each directory above it, the repo root ("") last. A
+// path that would leave the repo reads the root only.
+func dirsUp(dir string) []string {
+	d := path.Clean("/" + filepath.ToSlash(dir))[1:]
+	var out []string
+	for d != "" && d != "." {
+		out = append(out, d)
+		if d = path.Dir(d); d == "." {
+			d = ""
+		}
+	}
+	return append(out, "")
+}
+
+// StepPins are the language versions one step (an extractor, or "schema")
+// runs with: only the languages its tools need. Err says why it can't
+// run (a language no pin file it reads names, or source roots pinning
+// different versions); such a step is skipped, with a note naming From.
+type StepPins struct {
+	Pins map[string]string
+	// From are the source roots the pins were looked for from ("" the
+	// repo root).
+	From []string
+	Err  error
+}
+
+// stepLanguages are the languages whose repo pins a step runs with (the
+// others' tools are pinned by this release).
+var stepLanguages = map[string][]string{"go": {"go"}, "rust": {"rust"}, "elixir": {"erlang", "elixir"}, "schema": {"erlang", "elixir"}}
+
+// pinRoots are the directories a step's pins are read from: the source
+// roots for the steps that read them (Elixir's, and the schema step's,
+// which runs Elixir; default lib), else the repo root.
+func pinRoots(step string, s *Settings) []string {
+	switch step {
+	case "elixir", "schema":
+		if len(s.SourceRoots) > 0 {
+			return s.SourceRoots
+		}
+		return []string{"lib"}
+	}
+	return []string{""}
+}
+
+// ReadStepPins resolves each step of s (its extractors, and the schema
+// step when declared) to its pins (StepPins): for each of the step's roots
+// the pins at or above it (PinsAt), the first root that pins every
+// language the step needs giving them. It fails only on a pin file that
+// doesn't parse.
+func ReadStepPins(read func(path string) ([]byte, error), s *Settings) (map[string]StepPins, error) {
+	steps := slices.Clone(s.Extract)
+	if s.Schema != nil {
+		steps = append(steps, "schema")
+	}
+	cache := map[string]map[string]string{}
+	out := map[string]StepPins{}
+	for _, step := range steps {
+		roots := pinRoots(step, s)
+		sp := StepPins{From: roots}
+		var firstErr error
+		var from string
+		for _, root := range roots {
+			pins, ok := cache[root]
+			if !ok {
+				var err error
+				if pins, err = PinsAt(read, root); err != nil {
+					return nil, err
+				}
+				cache[root] = pins
+			}
+			if _, err := ExtractorTools(step, pins); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			used := map[string]string{}
+			for _, l := range stepLanguages[step] {
+				used[l] = pins[l]
+			}
+			if sp.Pins == nil {
+				sp.Pins, from = used, root
+				continue
+			}
+			if !maps.Equal(sp.Pins, used) {
+				sp.Err = fmt.Errorf("source roots %s and %s pin different versions (%s, %s): one run needs one", rootName(from), rootName(root), pinList(sp.Pins), pinList(used))
+				break
+			}
+		}
+		if sp.Err == nil && sp.Pins == nil {
+			sp.Err = fmt.Errorf("%w (looked from %s up to the repo root)", firstErr, rootNames(roots))
+		}
+		if sp.Err != nil {
+			sp.Pins = nil
+		}
+		out[step] = sp
+	}
+	return out, nil
+}
+
+func rootName(r string) string {
+	if r == "" {
+		return "the repo root"
+	}
+	return r
+}
+
+func rootNames(roots []string) string {
+	names := make([]string, len(roots))
+	for i, r := range roots {
+		names[i] = rootName(r)
+	}
+	return strings.Join(names, ", ")
+}
+
+func pinList(p map[string]string) string {
+	var out []string
+	for k, v := range p {
+		out = append(out, k+" "+v)
+	}
+	sort.Strings(out)
+	return strings.Join(out, ", ")
 }
 
 func pinVersion(v any) string {
@@ -130,7 +268,7 @@ func pinVersion(v any) string {
 
 // ExtractorTools are the tools an extractor runs with, the indexer first
 // (its binary wins over a same-named proxy of the language's toolchain).
-// pins are the repo's languages (ResolvePins).
+// pins are the step's languages (ReadStepPins).
 func ExtractorTools(extractor string, pins map[string]string) ([]Tool, error) {
 	need := func(langs ...string) ([]Tool, error) {
 		var out []Tool
@@ -158,7 +296,7 @@ func ExtractorTools(extractor string, pins map[string]string) ([]Tool, error) {
 	return nil, nil // in-process
 }
 
-// SchemaTools are the tools the schema step runs with: the repo's Erlang
+// SchemaTools are the tools the schema step runs with: the pinned Erlang
 // and Elixir, and Postgres when it is managed (psql for the capture).
 func SchemaTools(sc *SchemaSettings, pins map[string]string) ([]Tool, error) {
 	t, err := ExtractorTools("schema", pins)

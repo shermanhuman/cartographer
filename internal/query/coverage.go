@@ -254,6 +254,20 @@ func (q *Q) Coverage(ctx context.Context) ([]Coverage, error) {
 		return nil, err
 	}
 
+	// Extractors the build skipped (an extractor_skipped note's message
+	// starts with the extractor's name).
+	skipped := map[key]bool{}
+	if rows, err := db.QueryContext(ctx, `SELECT repo, message FROM notes WHERE snapshot_id = ? AND kind = 'extractor_skipped'`, q.Snapshot); err == nil {
+		for rows.Next() {
+			var repo, msg string
+			if rows.Scan(&repo, &msg) == nil {
+				ex, _, _ := strings.Cut(msg, ":")
+				skipped[key{repo, ex}] = true
+			}
+		}
+		rows.Close()
+	}
+
 	var out []Coverage
 	for k, r := range rowsBy {
 		if r.FilesTracked == 0 && r.FilesExtracted == 0 && r.Sends == 0 && r.Handlers == 0 && r.HTTPRefs == 0 && r.HTTPExternal == 0 && r.NotExtracted == 0 {
@@ -261,6 +275,8 @@ func (q *Q) Coverage(ctx context.Context) ([]Coverage, error) {
 		}
 		switch {
 		case withStats[k], counted[k], k.lang == "events", k.lang == "http":
+		case r.FilesExtracted == 0 && skipped[k]:
+			r.Note = "extractor skipped (see extractor notes)"
 		case r.FilesExtracted == 0:
 			r.Note = "no extractor"
 		}

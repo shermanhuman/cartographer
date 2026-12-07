@@ -167,7 +167,7 @@ func TestPinsReadTablesArraysAndToolVersions(t *testing.T) {
 		".mise.toml":     "[tools]\ngo = \"1.26.11\"\nrust = \"0.0.0\"\n",
 		".tool-versions": "erlang 28.3.1 # comment\nelixir 1.19.5-otp-28\nnodejs 22\n",
 	}
-	pins, err := project.ResolvePins(func(p string) ([]byte, error) {
+	pins, err := project.Pins(func(p string) ([]byte, error) {
 		if c, ok := files[p]; ok {
 			return []byte(c), nil
 		}
