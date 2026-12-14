@@ -50,7 +50,11 @@ func (d *Doc) Render(budget int) string {
 	}
 	for i, l := range d.Body {
 		if b.Len()+len(l)+1 > limit {
-			fmt.Fprintf(&b, "…+%d more lines (raise budget or narrow the query)\n", len(d.Body)-i)
+			n, noun := len(d.Body)-i, "lines"
+			if n == 1 {
+				noun = "line"
+			}
+			fmt.Fprintf(&b, "…+%d more %s (raise budget or narrow the query)\n", n, noun)
 			break
 		}
 		b.WriteString(l)
