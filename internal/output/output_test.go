@@ -32,3 +32,22 @@ func TestRenderFitsWithoutNote(t *testing.T) {
 		t.Errorf("got %q", out)
 	}
 }
+
+func TestRenderTruncationNoteCount(t *testing.T) {
+	long := strings.Repeat("x", 200)
+	for _, tc := range []struct {
+		name string
+		body []string
+		want string
+	}{
+		{"one omitted", []string{"a", long}, "a\n…+1 more line (raise budget or narrow the query)\n"},
+		{"two omitted", []string{"a", long, long}, "a\n…+2 more lines (raise budget or narrow the query)\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &Doc{Body: tc.body}
+			if out := d.Render(25); out != tc.want {
+				t.Errorf("got %q, want %q", out, tc.want)
+			}
+		})
+	}
+}
