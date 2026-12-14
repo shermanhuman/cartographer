@@ -35,7 +35,7 @@ func (r *Runner) Plan(ctx context.Context, arg string) (*AddPlan, error) {
 		slug = arg
 		l := &Locator{Checkouts: r.Checkouts, Roots: r.Roots}
 		if entry = l.Find(ctx, slug); entry == "" {
-			return nil, fmt.Errorf("no checkout of %s (nothing is cloned): %s, then run project add again", slug, CloneCommand(slug, r.Roots))
+			return nil, fmt.Errorf("no checkout of %s (nothing is cloned): run %s && cartographer project add %s --db %s", slug, CloneCommand(slug, r.Roots), shellQuote(cloneDest(slug, r.Roots)), shellQuote(r.DB))
 		}
 	} else {
 		return nil, fmt.Errorf("project add: %q is neither a checkout directory nor owner/name", arg)

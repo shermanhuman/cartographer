@@ -111,18 +111,19 @@ var hookLocked = func() {}
 
 // ErrWrongStore is a main cycle asked to build into a store other than the
 // one its project was registered with.
-type ErrWrongStore struct{ Project, Entry, Store, DB string }
+type ErrWrongStore struct{ Project, Entry, Anchor, Store, DB string }
 
 func (e *ErrWrongStore) Error() string {
-	if e.Store == "" {
-		return fmt.Sprintf("project %s records no store: run `cartographer project add` for it again", e.Project)
-	}
-	target := e.Entry // the checkout the project was registered from
+	// What project add takes: the checkout the project was registered
+	// from, else its anchor's owner/name.
+	target := e.Entry
 	if target == "" {
-		target = "<member checkout>"
+		target = e.Anchor
 	}
-
-	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `cartographer project add %s --db %s --move` to move it", e.Project, e.Store, e.DB, e.Store, shellQuote(target), shellQuote(e.DB))
+	if e.Store == "" {
+		return fmt.Sprintf("project %s records no store: run cartographer project add %s --db %s", e.Project, shellQuote(target), shellQuote(e.DB))
+	}
+	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `cartographer project add %s --db %s --move` to move it", e.Project, e.Store, e.DB, shellQuote(e.Store), shellQuote(target), shellQuote(e.DB))
 }
 
 func (r *Runner) cycle(ctx context.Context, name string, force bool) (Result, error) {
@@ -132,7 +133,7 @@ func (r *Runner) cycle(ctx context.Context, name string, force bool) (Result, er
 	if reg, err := Load(r.StateDir, name); errors.Is(err, os.ErrNotExist) {
 		return Result{}, fmt.Errorf("project %s is not registered", name)
 	} else if err == nil && !reg.InStore(r.DB) {
-		return Result{}, &ErrWrongStore{Project: name, Entry: reg.Entry, Store: reg.Store, DB: r.DB}
+		return Result{}, &ErrWrongStore{Project: name, Entry: reg.Entry, Anchor: reg.Anchor, Store: reg.Store, DB: r.DB}
 	}
 	now := r.now().UTC()
 	st, err := LoadState(r.StateDir, name)
@@ -386,7 +387,7 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 		return nil, err
 	}
 	if as.Project != reg.Name {
-		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("%s names project %q, but it is registered as %q (cartographer project remove %s, then project add again)", SettingsFile, as.Project, reg.Name, reg.Name)}
+		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("%s names project %q, but it is registered as %q: run cartographer project remove %s && cartographer project add %s --db %s", SettingsFile, as.Project, reg.Name, shellQuote(reg.Name), shellQuote(anchor.Path), shellQuote(r.DB))}
 	}
 	if as.Anchor != "" {
 		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("the anchor's %s names another anchor, %s", SettingsFile, as.Anchor)}
@@ -657,8 +658,11 @@ func (r *Runner) Head(ctx context.Context, from string) (Result, error) {
 // shellQuote quotes s for a POSIX shell when it holds anything but plain
 // path characters, so advice with a path can be pasted as is.
 func shellQuote(s string) string {
+	if s == "" {
+		return "''"
+	}
 	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:@<>", r)) {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:@", r)) {
 			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 		}
 	}

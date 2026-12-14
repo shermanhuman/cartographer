@@ -78,11 +78,17 @@ func (l *Locator) Find(ctx context.Context, slug string) string {
 
 // CloneCommand is the clone a member without a checkout needs.
 func CloneCommand(slug string, roots []string) string {
+	return "git clone " + GitHubURL(slug) + " " + shellQuote(cloneDest(slug, roots))
+}
+
+// cloneDest is where CloneCommand clones slug: under the first root, else
+// ~/github, with ~ expanded (a quoted ~ is not).
+func cloneDest(slug string, roots []string) string {
 	root := "~/github"
 	if len(roots) > 0 {
 		root = roots[0]
 	}
-	return "git clone " + GitHubURL(slug) + " " + filepath.Join(root, RepoName(slug))
+	return filepath.Join(fresh.ExpandHome(root), RepoName(slug))
 }
 
 // best picks among matching checkouts: main working trees over linked

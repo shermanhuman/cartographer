@@ -102,7 +102,12 @@ func refreshOne(ctx context.Context, w io.Writer, c *common, s *store.Store, nam
 	sd := project.StateDir()
 	if _, err := project.Load(sd, name); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return project.Result{}, fmt.Errorf("project %s is not registered (cartographer project add <checkout>)", name)
+			ucfg, cerr := userconfig.Load()
+			if cerr != nil {
+				return project.Result{}, cerr
+			}
+			db, _ := filepath.Abs(c.db)
+			return project.Result{}, project.NotRegistered(ctx, name, db, ucfg.Checkouts, ucfg.Roots())
 		}
 		return project.Result{}, err
 	}
