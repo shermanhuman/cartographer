@@ -1,0 +1,11 @@
+# shermanhuman/cartographer: the tag builds the binary; mise and its plugin on both machines.
+integration_branch = "rc"
+test = "mise exec -- go test ./..."
+release = "sugar release"
+deploy = "scripts/deploy.sh"
+health = "scripts/health.sh"
+
+[sugar_release]
+workflow = "release.yml"
+version_file = "agent-plugin/.claude-plugin/plugin.json"
+plugins = ["agent-plugin/"]
