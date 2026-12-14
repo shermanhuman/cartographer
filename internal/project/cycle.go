@@ -111,19 +111,29 @@ var hookLocked = func() {}
 
 // ErrWrongStore is a main cycle asked to build into a store other than the
 // one its project was registered with.
-type ErrWrongStore struct{ Project, Entry, Anchor, Store, DB string }
+// Target is what `project add` takes to register it again (addTarget).
+type ErrWrongStore struct{ Project, Target, Store, DB string }
 
 func (e *ErrWrongStore) Error() string {
-	// What project add takes: the checkout the project was registered
-	// from, else its anchor's owner/name.
-	target := e.Entry
-	if target == "" {
-		target = e.Anchor
-	}
 	if e.Store == "" {
-		return fmt.Sprintf("project %s records no store: run cartographer project add %s --db %s", e.Project, shellQuote(target), shellQuote(e.DB))
+		return fmt.Sprintf("project %s records no store: run cartographer project add %s --db %s", e.Project, shellQuote(e.Target), shellQuote(e.DB))
 	}
-	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `cartographer project add %s --db %s --move` to move it", e.Project, e.Store, e.DB, shellQuote(e.Store), shellQuote(target), shellQuote(e.DB))
+	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `cartographer project add %s --db %s --move` to move it", e.Project, e.Store, e.DB, shellQuote(e.Store), shellQuote(e.Target), shellQuote(e.DB))
+}
+
+// addTarget is what `project add` takes to register reg again: checkout
+// dir when its own identity (origin first, as project add reads it) is one
+// of reg's repos, else the anchor's owner/name. A fork clone's origin
+// names the fork, which project add would take for the anchor.
+func addTarget(ctx context.Context, reg *Registration, dir string) string {
+	if dir != "" {
+		if slug := Identify(ctx, dir); slug != "" {
+			if _, ok := reg.Member(slug); ok || strings.EqualFold(slug, reg.Anchor) {
+				return dir
+			}
+		}
+	}
+	return reg.Anchor
 }
 
 func (r *Runner) cycle(ctx context.Context, name string, force bool) (Result, error) {
@@ -133,7 +143,7 @@ func (r *Runner) cycle(ctx context.Context, name string, force bool) (Result, er
 	if reg, err := Load(r.StateDir, name); errors.Is(err, os.ErrNotExist) {
 		return Result{}, fmt.Errorf("project %s is not registered", name)
 	} else if err == nil && !reg.InStore(r.DB) {
-		return Result{}, &ErrWrongStore{Project: name, Entry: reg.Entry, Anchor: reg.Anchor, Store: reg.Store, DB: r.DB}
+		return Result{}, &ErrWrongStore{Project: name, Target: addTarget(ctx, reg, reg.Entry), Store: reg.Store, DB: r.DB}
 	}
 	now := r.now().UTC()
 	st, err := LoadState(r.StateDir, name)
@@ -387,7 +397,7 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 		return nil, err
 	}
 	if as.Project != reg.Name {
-		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("%s names project %q, but it is registered as %q: run cartographer project remove %s && cartographer project add %s --db %s", SettingsFile, as.Project, reg.Name, shellQuote(reg.Name), shellQuote(anchor.Path), shellQuote(r.DB))}
+		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("%s names project %q, but it is registered as %q: run cartographer project remove %s && cartographer project add %s --db %s", SettingsFile, as.Project, reg.Name, shellQuote(reg.Name), shellQuote(addTarget(ctx, reg, anchor.Path)), shellQuote(r.DB))}
 	}
 	if as.Anchor != "" {
 		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("the anchor's %s names another anchor, %s", SettingsFile, as.Anchor)}

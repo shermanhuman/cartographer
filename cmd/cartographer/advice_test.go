@@ -230,6 +230,89 @@ func TestRecoveryAdviceRuns(t *testing.T) {
 		}
 	})
 
+	// No recorded store and no recorded checkout: the anchor's owner/name.
+	t.Run("store-anchor", func(t *testing.T) {
+		f := newAdviceFixture(t, true)
+		cliOK(t, "project", "add", f.checkout, "--yes", "--db", f.db)
+		sd := project.StateDir()
+		reg, err := project.Load(sd, "solo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg.Store, reg.Entry = "", ""
+		if err := project.Save(sd, reg); err != nil {
+			t.Fatal(err)
+		}
+		msg := cliFails(t, "refresh", "solo", "--db", f.db)
+		cmd := advised(t, "store-anchor", msg, "records no store")
+		mentions(t, cmd, "cartographer project add acme/solo --db "+sq(f.db))
+		runAdvice(t, bin, cmd)
+		registeredIn(t, "solo", f.db)
+	})
+
+	// Another store than the recorded one: both stores quoted, no
+	// placeholder for the checkout.
+	t.Run("store-mismatch", func(t *testing.T) {
+		f := newAdviceFixture(t, true)
+		cliOK(t, "project", "add", f.checkout, "--yes", "--db", f.db)
+		other := filepath.Join(filepath.Dir(f.db), "other one.db")
+		msg := cliFails(t, "refresh", "solo", "--db", other)
+		adviceTranscript(t, "=== store-mismatch\nerror: %s\n\n", msg)
+		for _, want := range []string{"pass --db " + sq(f.db) + ",", "cartographer project add " + sq(f.checkout) + " --db " + sq(other) + " --move"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("the store-mismatch message lacks %s:\n%s", want, msg)
+			}
+		}
+		if strings.Contains(msg, "<") {
+			t.Errorf("the store-mismatch message has a placeholder:\n%s", msg)
+		}
+	})
+
+	// A fork clone: origin is the fork, the project's repo another remote.
+	// The advice names acme/solo, since project add <path> would take the
+	// fork for the anchor.
+	fork := func(t *testing.T) *adviceFixture {
+		f := newAdviceFixture(t, true)
+		gitIn(t, f.checkout, "remote", "set-url", "origin", "git@github.com:me/solo.git")
+		gitIn(t, f.checkout, "remote", "add", "upstream", "git@github.com:acme/solo.git")
+		cliOK(t, "project", "add", "acme/solo", "--yes", "--db", f.db)
+		return f
+	}
+	anchorIs := func(t *testing.T, name string, db string) {
+		t.Helper()
+		if reg := registeredIn(t, name, db); reg.Anchor != "acme/solo" {
+			t.Errorf("after the advice, project %s's anchor is %s, want acme/solo", name, reg.Anchor)
+		}
+	}
+	t.Run("fork-rename", func(t *testing.T) {
+		f := fork(t)
+		os.WriteFile(filepath.Join(f.upstream, ".cartographer", "repo.toml"), []byte("project = \"solo2\"\nmembers = [{repo = \"acme/solo\"}]\nextract = []\n"), 0o644)
+		gitIn(t, f.upstream, "commit", "-qam", "rename")
+		gitIn(t, f.upstream, "push", "-q", f.bare, "HEAD:main")
+		msg := cliFails(t, "refresh", "solo", "--db", f.db)
+		cmd := advised(t, "fork-rename", msg, `names project "solo2", but it is registered as "solo"`)
+		mentions(t, cmd, "cartographer project remove solo && cartographer project add acme/solo --db "+sq(f.db))
+		runAdvice(t, bin, cmd)
+		anchorIs(t, "solo2", f.db)
+	})
+	t.Run("fork-store", func(t *testing.T) {
+		f := fork(t)
+		sd := project.StateDir()
+		reg, err := project.Load(sd, "solo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg.Store = ""
+		if err := project.Save(sd, reg); err != nil {
+			t.Fatal(err)
+		}
+		msg := cliFails(t, "refresh", "solo", "--db", f.db)
+		cmd := advised(t, "fork-store", msg, "records no store")
+		mentions(t, cmd, "cartographer project add acme/solo --db "+sq(f.db))
+		runAdvice(t, bin, cmd)
+		anchorIs(t, "solo", f.db)
+	})
+
 	// The anchor's repo.toml now names another project.
 	t.Run("rename", func(t *testing.T) {
 		f := newAdviceFixture(t, true)
