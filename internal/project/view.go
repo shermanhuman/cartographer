@@ -52,23 +52,28 @@ func in(d time.Duration) string {
 }
 
 // firstLine is a message's first line, with its last line too when it has
-// several (a command's error, then the end of its stderr).
+// several (a command's error, then the end of its stderr). Advice ends a
+// one-line message ("…: run <command>"): the command stays whole, only the
+// prose before it is shortened.
 func firstLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	s = strings.TrimSpace(lines[0])
+	run := ""
 	if n := len(lines); n > 1 {
 		if last := strings.TrimSpace(lines[n-1]); last != "" {
 			s += " … " + last
 		}
+	} else if i := strings.LastIndex(" "+s, " run "); i >= 0 {
+		s, run = strings.TrimSpace(s[:i]), " "+s[i:]
 	}
-	if len(s) > 200 {
-		cut := 200
+	if limit := max(0, 200-len(run)); len(s) > limit {
+		cut := limit
 		for cut > 0 && !utf8.RuneStart(s[cut]) {
 			cut--
 		}
 		s = s[:cut] + "…"
 	}
-	return s
+	return strings.TrimSpace(s + run)
 }
 
 // Label is the header's map name: 8 hex digits of the map id.
