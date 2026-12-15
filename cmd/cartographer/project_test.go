@@ -362,3 +362,38 @@ func TestMemoryStoreStaysInMemory(t *testing.T) {
 		t.Error("--db :memory: wrote a file named :memory:")
 	}
 }
+
+// #69: replacing a registration describes the old one. A store is named
+// as it was; a legacy registration with no store says so instead of
+// leaving "store )".
+func TestProjectAddReplaceNotice(t *testing.T) {
+	co, _ := cliProject(t)
+	db := filepath.Join(t.TempDir(), "carto.db")
+	notice := func(out string) string {
+		for _, l := range strings.Split(out, "\n") {
+			if strings.HasPrefix(l, "project solo is already registered") {
+				return l
+			}
+		}
+		t.Fatalf("no replace notice:\n%s", out)
+		return ""
+	}
+	cli(t, db, "project", "add", co, "--yes")
+	want := "project solo is already registered (anchor acme/solo, store " + store.Resolve(db) + "); registering replaces it"
+	if got := notice(cli(t, db, "project", "add", co, "--yes")); got != want {
+		t.Errorf("replacing a registration with a store:\n got %s\nwant %s", got, want)
+	}
+	sd := project.StateDir()
+	reg, err := project.Load(sd, "solo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.Store = "" // as recorded before stores were
+	if err := project.Save(sd, reg); err != nil {
+		t.Fatal(err)
+	}
+	want = "project solo is already registered (anchor acme/solo, no store recorded); registering replaces it"
+	if got := notice(cli(t, db, "project", "add", co, "--yes")); got != want {
+		t.Errorf("replacing a legacy registration:\n got %s\nwant %s", got, want)
+	}
+}
