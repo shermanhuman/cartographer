@@ -459,7 +459,11 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 			if project.SamePath(old.Store, store.Resolve(reg.Store)) {
 				reg.Store = old.Store // the same store, however it was spelled
 			}
-			fmt.Fprintf(w, "project %s is already registered (anchor %s, store %s); registering replaces it\n", reg.Name, old.Anchor, old.Store)
+			stored := "store " + old.Store
+			if old.Store == "" { // registered before stores were recorded
+				stored = "no store recorded"
+			}
+			fmt.Fprintf(w, "project %s is already registered (anchor %s, %s); registering replaces it\n", reg.Name, old.Anchor, stored)
 		}
 		fmt.Fprintf(w, "project %s, anchor %s:\n", reg.Name, reg.Anchor)
 		for _, m := range reg.Members {
