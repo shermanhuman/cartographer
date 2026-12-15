@@ -96,6 +96,10 @@ func (r *Runner) fail(ctx context.Context, name string, st *State, digest string
 	if errors.As(err, &se) {
 		f.Repo, f.Commit, f.Step, f.Message = se.Repo, se.Commit, se.Step, se.Err.Error()
 	}
+	var ad *Advised
+	if errors.As(err, &ad) {
+		f.Advice = ad.Advice
+	}
 	st.Failed = f
 	if serr := SaveState(r.StateDir, name, st); serr != nil {
 		return errors.Join(err, serr)
@@ -108,6 +112,12 @@ var prune = func(ctx context.Context, s *store.Store) error { return s.Prune(ctx
 
 // hookLocked runs at the start of every cycle, under the lock (tests).
 var hookLocked = func() {}
+
+// Advised is an error that ends in the command recovering from it. The
+// header keeps Advice whole when it shortens the message.
+type Advised struct{ Problem, Advice string }
+
+func (e *Advised) Error() string { return e.Problem + ": " + e.Advice }
 
 // ErrWrongStore is a main cycle asked to build into a store other than the
 // one its project was registered with.
@@ -132,6 +142,9 @@ func addTarget(ctx context.Context, reg *Registration, dir string) string {
 				return dir
 			}
 		}
+	}
+	if m, ok := reg.Member(reg.Anchor); ok && m.Path != "" && strings.EqualFold(Identify(ctx, m.Path), reg.Anchor) {
+		return m.Path
 	}
 	return reg.Anchor
 }
@@ -386,7 +399,7 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 	anchor, _ := reg.Member(reg.Anchor)
 	anchor.Repo = reg.Anchor
 	if anchor.Path = r.locate(ctx, reg, reg.Anchor); anchor.Path == "" {
-		return nil, &StepError{reg.Anchor, "", "checkout", fmt.Errorf("no checkout (nothing is cloned): %s", CloneCommand(reg.Anchor, r.Roots))}
+		return nil, &StepError{reg.Anchor, "", "checkout", &Advised{"no checkout (nothing is cloned)", CloneCommand(reg.Anchor, r.Roots)}}
 	}
 	ac, err := fetchOne(anchor)
 	if err != nil {
@@ -397,7 +410,10 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 		return nil, err
 	}
 	if as.Project != reg.Name {
-		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("%s names project %q, but it is registered as %q: run cartographer project remove %s && cartographer project add %s --db %s", SettingsFile, as.Project, reg.Name, shellQuote(reg.Name), shellQuote(addTarget(ctx, reg, anchor.Path)), shellQuote(r.DB))}
+		return nil, &StepError{reg.Anchor, ac, "settings", &Advised{
+			fmt.Sprintf("%s names project %q, but it is registered as %q", SettingsFile, as.Project, reg.Name),
+			fmt.Sprintf("run cartographer project remove %s && cartographer project add %s --db %s", shellQuote(reg.Name), shellQuote(addTarget(ctx, reg, anchor.Path)), shellQuote(r.DB)),
+		}}
 	}
 	if as.Anchor != "" {
 		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("the anchor's %s names another anchor, %s", SettingsFile, as.Anchor)}
@@ -422,7 +438,7 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 		for _, m := range missing {
 			cmds = append(cmds, CloneCommand(m, r.Roots))
 		}
-		return nil, &StepError{missing[0], "", "checkout", fmt.Errorf("no checkout for %s (nothing is cloned): %s", strings.Join(missing, ", "), strings.Join(cmds, "; "))}
+		return nil, &StepError{missing[0], "", "checkout", &Advised{"no checkout for " + strings.Join(missing, ", ") + " (nothing is cloned)", strings.Join(cmds, "; ")}}
 	}
 
 	inputs := make([]Input, len(members))
