@@ -240,6 +240,9 @@ func TestRecoveryAdviceRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		reg.Store, reg.Entry = "", ""
+		for i := range reg.Members {
+			reg.Members[i].Path = ""
+		}
 		if err := project.Save(sd, reg); err != nil {
 			t.Fatal(err)
 		}
@@ -248,6 +251,61 @@ func TestRecoveryAdviceRuns(t *testing.T) {
 		mentions(t, cmd, "cartographer project add acme/solo --db "+sq(f.db))
 		runAdvice(t, bin, cmd)
 		registeredIn(t, "solo", f.db)
+	})
+
+	// No recorded store, a project registered from a member checkout
+	// outside the checkout roots whose anchor was found beside it, and that
+	// member checkout since deleted: project add acme/admin would find no
+	// checkout, so the advice names the anchor's recorded checkout.
+	t.Run("store-outside-roots", func(t *testing.T) {
+		f := newAdviceFixture(t, false)
+		away := filepath.Join(f.dir, "away from roots")
+		gitcfg := os.Getenv("GIT_CONFIG_GLOBAL")
+		repos := map[string]string{
+			"admin": "project = \"shop\"\nmembers = [{repo = \"acme/admin\"}, {repo = \"acme/app\"}]\nextract = []\n",
+			"app":   "project = \"shop\"\nanchor = \"acme/admin\"\nextract = []\n",
+		}
+		for name, toml := range repos {
+			bare := filepath.Join(f.dir, "origin", name+".git")
+			up := filepath.Join(f.dir, "up "+name)
+			if err := os.MkdirAll(filepath.Join(up, ".cartographer"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, f.dir, "init", "-q", "--bare", "-b", "main", bare)
+			gitIn(t, f.dir, "config", "--file", gitcfg, "url."+bare+".insteadOf", "https://github.com/acme/"+name)
+			os.WriteFile(filepath.Join(up, ".cartographer", "repo.toml"), []byte(toml), 0o644)
+			gitIn(t, up, "init", "-q", "-b", "main")
+			gitIn(t, up, "add", ".")
+			gitIn(t, up, "commit", "-qm", "init")
+			gitIn(t, up, "push", "-q", bare, "HEAD:main")
+			co := filepath.Join(away, name)
+			gitIn(t, f.dir, "clone", "-q", bare, co)
+			gitIn(t, co, "remote", "set-url", "origin", "git@github.com:acme/"+name+".git")
+		}
+		admin, app := filepath.Join(away, "admin"), filepath.Join(away, "app")
+		cliOK(t, "project", "add", app, "--yes", "--db", f.db)
+		sd := project.StateDir()
+		reg, err := project.Load(sd, "shop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m, ok := reg.Member("acme/admin"); !ok || !project.SamePath(m.Path, admin) {
+			t.Fatalf("fixture broken: acme/admin's recorded checkout is %+v, want %s", m, admin)
+		}
+		reg.Store = ""
+		if err := project.Save(sd, reg); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(app); err != nil {
+			t.Fatal(err)
+		}
+		msg := cliFails(t, "refresh", "shop", "--db", f.db)
+		cmd := advised(t, "store-outside-roots", msg, "records no store")
+		mentions(t, cmd, "cartographer project add "+sq(admin)+" --db "+sq(f.db))
+		runAdvice(t, bin, cmd)
+		if reg := registeredIn(t, "shop", f.db); reg.Anchor != "acme/admin" {
+			t.Errorf("after the advice, project shop's anchor is %s, want acme/admin", reg.Anchor)
+		}
 	})
 
 	// Another store than the recorded one: both stores quoted, no

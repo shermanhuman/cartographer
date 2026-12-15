@@ -131,10 +131,13 @@ func (e *ErrWrongStore) Error() string {
 	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `cartographer project add %s --db %s --move` to move it", e.Project, e.Store, e.DB, shellQuote(e.Store), shellQuote(e.Target), shellQuote(e.DB))
 }
 
-// addTarget is what `project add` takes to register reg again: checkout
-// dir when its own identity (origin first, as project add reads it) is one
-// of reg's repos, else the anchor's owner/name. A fork clone's origin
-// names the fork, which project add would take for the anchor.
+// addTarget is what `project add` takes to register reg again, in order:
+// checkout dir when its own identity (origin first, as project add reads
+// it) is one of reg's repos, else the anchor's recorded checkout when it
+// still identifies as the anchor, else the anchor's owner/name. A fork
+// clone's origin names the fork, which project add would take for the
+// anchor. project add owner/name looks only in [checkouts] and the roots,
+// so a project registered from outside them needs a checkout path.
 func addTarget(ctx context.Context, reg *Registration, dir string) string {
 	if dir != "" {
 		if slug := Identify(ctx, dir); slug != "" {
