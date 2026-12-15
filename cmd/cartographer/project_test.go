@@ -397,3 +397,36 @@ func TestProjectAddReplaceNotice(t *testing.T) {
 		t.Errorf("replacing a legacy registration:\n got %s\nwant %s", got, want)
 	}
 }
+
+// #70: project list names a registration's store; a legacy registration
+// with no store says so instead of a bare "store" line.
+func TestProjectListStore(t *testing.T) {
+	co, _ := cliProject(t)
+	db := filepath.Join(t.TempDir(), "carto.db")
+	cli(t, db, "project", "add", co, "--yes")
+	lines := func() []string { return strings.Split(cli(t, db, "project", "list"), "\n") }
+	has := func(ls []string, want string) bool {
+		for _, l := range ls {
+			if l == want {
+				return true
+			}
+		}
+		return false
+	}
+	named := "  store " + store.Resolve(db)
+	if ls := lines(); !has(ls, named) || has(ls, "  no store recorded") {
+		t.Errorf("listing a registration with a store: want the line %q\n%s", named, strings.Join(ls, "\n"))
+	}
+	sd := project.StateDir()
+	reg, err := project.Load(sd, "solo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.Store = "" // as recorded before stores were
+	if err := project.Save(sd, reg); err != nil {
+		t.Fatal(err)
+	}
+	if ls := lines(); !has(ls, "  no store recorded") || has(ls, "  store ") {
+		t.Errorf("listing a legacy registration: want the line %q and no bare %q\n%s", "  no store recorded", "  store ", strings.Join(ls, "\n"))
+	}
+}
