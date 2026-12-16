@@ -13,6 +13,7 @@ import (
 
 	"github.com/shermanhuman/cartographer/internal/explain"
 	"github.com/shermanhuman/cartographer/internal/facts"
+	"github.com/shermanhuman/cartographer/internal/project"
 )
 
 // The two-repo explain fixture, workspace "two": shop (Elixir-like: a
@@ -747,5 +748,26 @@ func TestExplainRemovePicksMapFromWorktree(t *testing.T) {
 	out := cli(t, x.db, "explain", "remove", "summary:"+sOrders, "--to", x.shop)
 	if !strings.Contains(out, "removed ") {
 		t.Fatalf("remove: %s", out)
+	}
+}
+
+// A topic project's anchor is its project repository, outside the map:
+// every batch todo lists names a mapped repository.
+func TestExplainTodoTopicProjectNamesMappedRepos(t *testing.T) {
+	x := newExplainWorld(t)
+	t.Setenv("CARTOGRAPHER_STATE", filepath.Join(x.dir, "state"))
+	if err := project.Save(project.StateDir(), &project.Registration{Name: "two", Membership: "github-topic", Anchor: "acme/project-two"}); err != nil {
+		t.Fatal(err)
+	}
+	td := x.todo()
+	kinds := map[string]bool{}
+	for _, b := range td.Batches {
+		kinds[b.Kind] = true
+		if b.Repo != "shop" && b.Repo != "engine" {
+			t.Fatalf("%s batch for %q, which isn't in the map", b.Kind, b.Repo)
+		}
+	}
+	if !kinds["overview"] && !kinds["domain"] {
+		t.Fatalf("no project-level batch to check: %v", kinds)
 	}
 }
