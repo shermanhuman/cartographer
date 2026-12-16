@@ -456,7 +456,12 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 			return err
 		}
 		reg := plan.Reg
+		var change *project.MembershipChange // a topic project's members against those approved before
 		if old, err := project.Load(sd, reg.Name); err == nil {
+			if old.Membership != "" && reg.Membership == old.Membership {
+				c := project.DiffMembers(old.Members, reg.Members)
+				change = &c
+			}
 			if old.Membership != "" && reg.Membership == "" && c.yes {
 				return fmt.Errorf("review replacing %s interactively without --yes", old.MembershipSource())
 			}
@@ -473,6 +478,15 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 			fmt.Fprintf(w, "project %s is already registered (%s, %s); registering replaces it\n", reg.Name, old.MembershipSource(), stored)
 		}
 		fmt.Fprintf(w, "project %s, %s:\n", reg.Name, reg.MembershipSource())
+		mark := map[string]string{}
+		if change != nil {
+			for _, a := range change.Added {
+				mark[strings.ToLower(a.Repo)] = fmt.Sprintf("+ new (GitHub id %d), its code runs once you approve: ", a.GitHubID)
+			}
+			for _, r := range change.Replaced {
+				mark[strings.ToLower(r.New)] = fmt.Sprintf("~ replaces %s (GitHub id %d -> %d, same name, different repository): ", r.Old, r.From, r.To)
+			}
+		}
 		for _, m := range reg.Members {
 			p := m.Path
 			if p == "" {
@@ -482,7 +496,12 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 			if branch == "" {
 				branch = "default branch"
 			}
-			fmt.Fprintf(w, "  %-40s %s (%s)\n", m.Repo, p, branch)
+			fmt.Fprintf(w, "  %-40s %s%s (%s)\n", m.Repo, mark[strings.ToLower(m.Repo)], p, branch)
+		}
+		if change != nil {
+			for _, r := range change.Removed {
+				fmt.Fprintf(w, "  %-40s - no longer tagged project-%s, leaves the map\n", r, reg.Name)
+			}
 		}
 		for _, cmd := range plan.Missing {
 			fmt.Fprintf(w, "  missing; builds fail until it is cloned: %s\n", cmd)

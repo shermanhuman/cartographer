@@ -430,40 +430,66 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 	if as.Anchor != "" {
 		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("the anchor's %s names another anchor, %s", SettingsFile, as.Anchor)}
 	}
+	review := reviewCommand(anchor.Path, r.DB)
 	if reg.Membership != as.Membership {
-		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("membership source changed, review with cartographer project add %s", shellQuote(anchor.Path))}
+		return nil, &StepError{reg.Anchor, ac, "settings", &Advised{"membership source changed", review}}
 	}
 	list := as.MemberList(reg.Anchor)
+	var members, kept []Member
 	if reg.Membership == topicMembership {
-		list, err = topicMembers(fctx, reg.Name, reg.Anchor)
+		found, err := topicMembers(fctx, reg.Name, reg.Anchor)
 		if err != nil {
 			return nil, &StepError{reg.Anchor, ac, "membership", err}
 		}
-		for _, spec := range list {
-			if prev, ok := reg.Member(spec.Repo); !ok || prev.GitHubID != spec.githubID {
-				return nil, &StepError{spec.Repo, "", "membership", fmt.Errorf("new topic member, review with cartographer project add %s --db %s", shellQuote(anchor.Path), shellQuote(r.DB))}
-			}
+		ms := make([]Member, len(found))
+		for i, spec := range found {
+			ms[i] = Member{Repo: spec.Repo, GitHubID: spec.githubID}
 		}
+		// Only approved GitHub ids are built. A replaced member keeps its
+		// approved record, so it reads as replaced until project add.
+		c := DiffMembers(reg.Members, ms)
+		if len(c.Removed) > 0 {
+			st.Left, st.LeftAt = c.Removed, r.now().UTC()
+			r.logf("left the project (no longer tagged): %s", strings.Join(c.Removed, ", "))
+		}
+		st.Awaiting = nil
+		if c.Pending() {
+			st.Awaiting = &MembershipChange{Added: c.Added, Replaced: c.Replaced}
+			r.logf("awaiting review: %s; %s", strings.Join(AwaitingReview(nil, st.Awaiting), ", "), review)
+		}
+		if len(c.Approved) == 0 {
+			return nil, &StepError{reg.Anchor, ac, "membership", &Advised{"no approved member is still tagged project-" + reg.Name, review}}
+		}
+		members, kept = c.Approved, c.Kept
 		reg.Entry = anchor.Path
+	} else {
+		for _, spec := range list {
+			members = append(members, Member{Repo: spec.Repo, Branch: spec.Branch})
+		}
 	}
-	members := make([]Member, len(list))
 	var missing []string
-	for i, spec := range list {
-		members[i] = Member{Repo: spec.Repo, Branch: spec.Branch, GitHubID: spec.githubID}
-		if strings.EqualFold(spec.Repo, reg.Anchor) {
+	for i := range members {
+		if strings.EqualFold(members[i].Repo, reg.Anchor) {
 			members[i].Path = anchor.Path
-		} else if members[i].Path = r.locate(ctx, reg, spec.Repo); members[i].Path == "" {
-			missing = append(missing, spec.Repo)
+		} else if members[i].Path = r.locate(ctx, reg, members[i].Repo); members[i].Path == "" {
+			missing = append(missing, members[i].Repo)
 		}
 	}
 	reg.Members = members
+	if kept != nil {
+		reg.Members = append(members, kept[len(members):]...)
+	}
 	if err := Save(r.StateDir, reg); err != nil {
 		return nil, err
 	}
 	if len(missing) > 0 {
+		roots := r.Roots
+		if reg.Membership == topicMembership {
+			roots = append([]string{reg.Entry}, r.Roots...) // beside the project folder first, as project add looks
+		}
 		var cmds []string
 		for _, m := range missing {
-			cmds = append(cmds, CloneCommand(m, r.Roots))
+			cmds = append(cmds, CloneCommand(m, roots))
 		}
 		return nil, &StepError{missing[0], "", "checkout", &Advised{"no checkout for " + strings.Join(missing, ", ") + " (nothing is cloned)", strings.Join(cmds, "; ")}}
 	}

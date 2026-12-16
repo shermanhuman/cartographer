@@ -80,3 +80,123 @@ func topicMembers(ctx context.Context, name, home string) ([]MemberSpec, error) 
 	sort.Slice(list, func(i, j int) bool { return strings.ToLower(list[i].Repo) < strings.ToLower(list[j].Repo) })
 	return list, nil
 }
+
+// Candidate is a repository topic discovery found that isn't approved yet.
+type Candidate struct {
+	Repo     string `json:"repo"`
+	GitHubID int64  `json:"github_id"`
+}
+
+// Replacement is a repository that took an approved member's name (owner
+// aside) but is a different GitHub repository.
+type Replacement struct {
+	Old  string `json:"old"`
+	New  string `json:"new"`
+	From int64  `json:"from"`
+	To   int64  `json:"to"`
+}
+
+// MembershipChange compares the approved members with what topic discovery
+// found. Approval is by GitHub id; a name is the repository's name without
+// its owner, as topicMembers treats two tagged repositories with one name.
+type MembershipChange struct {
+	Added    []Candidate   `json:"added,omitempty"`
+	Replaced []Replacement `json:"replaced,omitempty"`
+	Removed  []string      `json:"removed,omitempty"`
+	// Approved is each found member whose GitHub id is approved, with the
+	// name it has now. Kept is Approved plus the approved records of
+	// replaced members, which stay until project add approves the new one.
+	Approved []Member `json:"-"`
+	Kept     []Member `json:"-"`
+}
+
+// Pending reports whether anything found waits for project add.
+func (c MembershipChange) Pending() bool { return len(c.Added)+len(c.Replaced) > 0 }
+
+// DiffMembers compares approved members with found ones (each carrying its
+// GitHub id).
+func DiffMembers(approved, found []Member) MembershipChange {
+	var c MembershipChange
+	byID := map[int64]int{}
+	byName := map[string]int{}
+	for i, a := range approved {
+		if a.GitHubID != 0 {
+			byID[a.GitHubID] = i
+		}
+		byName[strings.ToLower(RepoName(a.Repo))] = i
+	}
+	used := make([]bool, len(approved))
+	var replacedOld []int
+	for _, f := range found {
+		if i, ok := byID[f.GitHubID]; ok && f.GitHubID != 0 && !used[i] {
+			used[i] = true
+			m := approved[i]
+			m.Repo, m.Branch = f.Repo, f.Branch // renamed or transferred: the same repository
+			c.Approved = append(c.Approved, m)
+			continue
+		}
+		if i, ok := byName[strings.ToLower(RepoName(f.Repo))]; ok && !used[i] {
+			used[i] = true
+			replacedOld = append(replacedOld, i)
+			c.Replaced = append(c.Replaced, Replacement{Old: approved[i].Repo, New: f.Repo, From: approved[i].GitHubID, To: f.GitHubID})
+			continue
+		}
+		c.Added = append(c.Added, Candidate{Repo: f.Repo, GitHubID: f.GitHubID})
+	}
+	for i, a := range approved {
+		if !used[i] {
+			c.Removed = append(c.Removed, a.Repo)
+		}
+	}
+	c.Kept = append(c.Kept, c.Approved...)
+	for _, i := range replacedOld {
+		c.Kept = append(c.Kept, approved[i])
+	}
+	return c
+}
+
+// AwaitingReview lists the pending entries of c that reg doesn't approve
+// yet: project add approves by writing the registration, before any
+// refresh rewrites the state. reg is nil to list them all.
+func AwaitingReview(reg *Registration, c *MembershipChange) []string {
+	if c == nil {
+		return nil
+	}
+	if reg == nil {
+		reg = &Registration{}
+		for _, r := range c.Replaced {
+			reg.Members = append(reg.Members, Member{Repo: r.Old, GitHubID: r.From})
+		}
+	}
+	approved := func(id int64) bool {
+		for _, m := range reg.Members {
+			if m.GitHubID == id {
+				return true
+			}
+		}
+		return false
+	}
+	var out []string
+	for _, a := range c.Added {
+		if !approved(a.GitHubID) {
+			out = append(out, a.Repo+" (new)")
+		}
+	}
+	for _, r := range c.Replaced {
+		// Pending only while the record it would replace is still the approved one.
+		if old, ok := reg.Member(r.Old); ok && old.GitHubID == r.From && !approved(r.To) {
+			out = append(out, fmt.Sprintf("%s replaced by %s (GitHub id %d -> %d)", r.Old, r.New, r.From, r.To))
+		}
+	}
+	return out
+}
+
+// reviewCommand is the command that reviews a topic project's members,
+// runnable as pasted.
+func reviewCommand(dir, db string) string {
+	cmd := "cartographer project add " + shellQuote(dir)
+	if db != "" {
+		cmd += " --db " + shellQuote(db)
+	}
+	return cmd
+}

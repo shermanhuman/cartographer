@@ -91,7 +91,7 @@ func (r *Runner) Plan(ctx context.Context, arg string) (*AddPlan, error) {
 	inList := false
 	if as.Membership == topicMembership {
 		if anchor != slug {
-			return nil, fmt.Errorf("run cartographer project add %s to review topic members", shellQuote(adir))
+			return nil, &Advised{slug + " is a member of topic project " + as.Project + "; review its members from the project repository", reviewCommand(adir, r.DB)}
 		}
 		list, err = topicMembers(fctx, as.Project, anchor)
 		if err != nil {

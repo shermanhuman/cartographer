@@ -218,6 +218,9 @@ func (v *View) Problems() []string {
 		}
 		out = append(out, s)
 	}
+	if p := AwaitingReview(v.Reg, v.State.Awaiting); len(p) > 0 {
+		out = append(out, "awaiting your review, so not mapped: "+strings.Join(p, ", ")+"; run "+reviewCommand(v.Reg.Entry, v.Reg.Store))
+	}
 	for _, m := range v.Reg.Members {
 		if m.Path == "" {
 			out = append(out, fmt.Sprintf("%s has no checkout: %s", m.Name(), CloneCommand(m.Repo, v.Roots)))
@@ -236,6 +239,15 @@ func (v *View) Detail() []string {
 	}
 	out = append(out, fmt.Sprintf("project %s · map id %s (snapshot %s is the internal id)", v.Reg.Name, id, v.Snapshot))
 	out = append(out, v.Lead())
+	var left []string // ones project add has since approved again are back
+	for _, r := range v.State.Left {
+		if _, ok := v.Reg.Member(r); !ok {
+			left = append(left, r)
+		}
+	}
+	if len(left) > 0 {
+		out = append(out, fmt.Sprintf("left the project on %s (no longer tagged project-%s): %s", v.State.LeftAt.Local().Format("2006-01-02"), v.Reg.Name, strings.Join(left, ", ")))
+	}
 	if v.Report != nil {
 		for _, st := range v.Report.Repos {
 			rev := short(st.Revision)
