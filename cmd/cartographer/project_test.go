@@ -430,3 +430,40 @@ func TestProjectListStore(t *testing.T) {
 		t.Errorf("listing a legacy registration: want the line %q and no bare %q\n%s", "  no store recorded", "  store ", strings.Join(ls, "\n"))
 	}
 }
+
+// A previous --yes command must not grant execution rights to a changing GitHub list.
+func TestTopicRegistrationConsent(t *testing.T) {
+	co, up := cliProject(t)
+	dir := filepath.Dir(up)
+	db := filepath.Join(dir, "carto.db")
+	cli(t, db, "project", "add", co, "--yes")
+	gitIn(t, co, "remote", "set-url", "origin", "git@github.com:acme/project-solo.git")
+	gitIn(t, dir, "config", "--file", os.Getenv("GIT_CONFIG_GLOBAL"), "--add", "url."+filepath.Join(dir, "solo.git")+".insteadOf", "https://github.com/acme/project-solo")
+	if err := os.WriteFile(filepath.Join(up, project.SettingsFile), []byte("project='solo'\nmembership='github-topic'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, up, "commit", "-qam", "topic")
+	gitIn(t, up, "push", "-q", filepath.Join(dir, "solo.git"), "HEAD:main")
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(`#!/bin/sh
+echo '[[{"id":1,"full_name":"acme/project-solo","topics":[]},{"id":2,"full_name":"other/worker","topics":["project-solo"]}]]'
+`), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	var buf bytes.Buffer
+	if err := run(context.Background(), []string{"project", "add", co, "--db", db, "--yes"}, &buf); err == nil || !strings.Contains(err.Error(), "without --yes") {
+		t.Fatalf("%v %s", err, buf.String())
+	}
+	if reg, err := project.Load(project.StateDir(), "solo"); err != nil || reg.Anchor != "acme/solo" {
+		t.Fatalf("registration replaced: %v %v", reg, err)
+	}
+	stdin = strings.NewReader("y\n")
+	defer func() { stdin = os.Stdin }()
+	out := cli(t, db, "project", "add", co)
+	if !strings.Contains(out, "GitHub topic project-solo") || !strings.Contains(out, "other/worker") || !strings.Contains(out, "execute code") {
+		t.Fatal(out)
+	}
+	if reg, err := project.Load(project.StateDir(), "solo"); err != nil || len(reg.Members) != 1 || reg.Members[0].GitHubID != 2 {
+		t.Fatalf("registration: %v %v", reg, err)
+	}
+}

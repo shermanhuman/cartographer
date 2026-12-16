@@ -309,6 +309,9 @@ func (r *Runner) digest(ctx context.Context, inputs []Input) string {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name() < sorted[j].Name() })
 	for _, in := range sorted {
 		fmt.Fprintf(h, "repo %s %s %s\n", in.Name(), strings.ToLower(in.Repo), in.Commit)
+		if in.GitHubID != 0 {
+			fmt.Fprintf(h, "  topic member %d\n", in.GitHubID)
+		}
 		for _, t := range toolsOf(in) {
 			fmt.Fprintf(h, "  tool %s\n", t.Spec())
 		}
@@ -342,6 +345,12 @@ func (r *Runner) locate(ctx context.Context, reg *Registration, slug string) str
 		return m.Path
 	}
 	l := &Locator{Checkouts: r.Checkouts, Near: reg.Entry, Roots: r.Roots}
+	if reg.Membership == topicMembership {
+		if strings.EqualFold(slug, reg.Anchor) && strings.EqualFold(Identify(ctx, reg.Entry), slug) {
+			return reg.Entry
+		}
+		l.Roots = append([]string{reg.Entry}, r.Roots...)
+	}
 	return l.Find(ctx, slug)
 }
 
@@ -398,7 +407,7 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 		return commit, nil
 	}
 
-	// The anchor first: its frozen commit holds the member list.
+	// The frozen settings select a member list or GitHub topic discovery.
 	anchor, _ := reg.Member(reg.Anchor)
 	anchor.Repo = reg.Anchor
 	if anchor.Path = r.locate(ctx, reg, reg.Anchor); anchor.Path == "" {
@@ -421,11 +430,26 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 	if as.Anchor != "" {
 		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("the anchor's %s names another anchor, %s", SettingsFile, as.Anchor)}
 	}
+	if reg.Membership != as.Membership {
+		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("membership source changed, review with cartographer project add %s", shellQuote(anchor.Path))}
+	}
 	list := as.MemberList(reg.Anchor)
+	if reg.Membership == topicMembership {
+		list, err = topicMembers(fctx, reg.Name, reg.Anchor)
+		if err != nil {
+			return nil, &StepError{reg.Anchor, ac, "membership", err}
+		}
+		for _, spec := range list {
+			if prev, ok := reg.Member(spec.Repo); !ok || prev.GitHubID != spec.githubID {
+				return nil, &StepError{spec.Repo, "", "membership", fmt.Errorf("new topic member, review with cartographer project add %s --db %s", shellQuote(anchor.Path), shellQuote(r.DB))}
+			}
+		}
+		reg.Entry = anchor.Path
+	}
 	members := make([]Member, len(list))
 	var missing []string
 	for i, spec := range list {
-		members[i] = Member{Repo: spec.Repo, Branch: spec.Branch}
+		members[i] = Member{Repo: spec.Repo, Branch: spec.Branch, GitHubID: spec.githubID}
 		if strings.EqualFold(spec.Repo, reg.Anchor) {
 			members[i].Path = anchor.Path
 		} else if members[i].Path = r.locate(ctx, reg, spec.Repo); members[i].Path == "" {
@@ -476,7 +500,14 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 				return nil, err
 			}
 		}
-		if err := checkMember(s, in.Repo, in.Commit, reg.Name, reg.Anchor); err != nil {
+		if reg.Membership == topicMembership {
+			// A member can also belong to an older anchor project. Its project
+			// settings must never control this project's membership or grouping.
+			if s.Membership != "" {
+				return nil, &StepError{in.Repo, in.Commit, "settings", errors.New("a project repository cannot be a member")}
+			}
+			s.ContextsDepth = 0
+		} else if err := checkMember(s, in.Repo, in.Commit, reg.Name, reg.Anchor); err != nil {
 			return nil, err
 		}
 		in.Settings = s
@@ -630,6 +661,9 @@ func (r *Runner) Head(ctx context.Context, from string) (Result, error) {
 		if as, err = readWorkingSettings(aroot, anchor); err != nil {
 			return Result{}, err
 		}
+	}
+	if as.Membership == topicMembership {
+		return Result{}, errors.New("topic discovery requires project add and refresh without --head")
 	}
 	inList := false
 	for _, spec := range as.MemberList(anchor) {

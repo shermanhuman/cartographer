@@ -39,7 +39,8 @@ var Languages = []string{"go", "rust", "elixir", "erlang", "node"}
 // Settings is a repo's .cartographer/repo.toml.
 type Settings struct {
 	// Project names the project the repo belongs to.
-	Project string `toml:"project"`
+	Project    string `toml:"project"`
+	Membership string `toml:"membership"`
 	// Anchor is the repo (owner/name) holding the member list; empty means
 	// this repo is the anchor.
 	Anchor string `toml:"anchor"`
@@ -64,10 +65,11 @@ type Settings struct {
 	ContextsDepth int `toml:"contexts_depth"`
 }
 
-// MemberSpec is one entry of the anchor's member list.
+// MemberSpec is one entry from a topic or an anchor member list.
 type MemberSpec struct {
-	Repo   string `toml:"repo"`   // owner/name
-	Branch string `toml:"branch"` // default: the remote's default branch
+	githubID int64  // From GitHub only, never set by repo.toml.
+	Repo     string `toml:"repo"`   // owner/name
+	Branch   string `toml:"branch"` // default: the remote's default branch
 }
 
 // SchemaSettings is the schema step: Prepare runs in this repo's archive
@@ -155,6 +157,11 @@ func ParseSettings(b []byte, self string) (*Settings, error) {
 	}
 	if !nameRe.MatchString(s.Project) {
 		return nil, fmt.Errorf("project %q must match %s", s.Project, nameRe)
+	}
+	if s.Membership != "" {
+		if s.Membership != topicMembership || !topicProject.MatchString(s.Project) || !strings.EqualFold(RepoName(self), "project-"+s.Project) || len(md.Keys()) != 2 {
+			return nil, fmt.Errorf("topic discovery requires only project and membership = %q in project-<name>", topicMembership)
+		}
 	}
 	if strings.EqualFold(s.Anchor, self) {
 		s.Anchor = ""
