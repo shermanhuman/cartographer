@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -29,7 +30,11 @@ type Evidence struct {
 	// Mapped lists, for an unavailable revision, the revisions this snapshot
 	// holds for the same URL. They are named, never used.
 	Mapped []string `json:"mapped,omitempty"`
-	Note   string   `json:"note"`
+	// WorkingCopy marks a map of checkouts as they were, uncommitted files
+	// included: its revisions name HEAD, not the files mapped, so it answers
+	// for no commit.
+	WorkingCopy bool   `json:"working_copy,omitempty"`
+	Note        string `json:"note"`
 }
 
 type SourceLink struct {
@@ -47,6 +52,12 @@ type SourceLink struct {
 // caller-supplied associations, independently of test edges in the graph.
 func (q *Q) EvidenceFor(ctx context.Context, repo, revision, ref string, helpers []string) (*Evidence, error) {
 	result := &Evidence{Version: 1, Snapshot: q.Snapshot, Repo: repo, Revision: revision, Status: "unavailable", Links: []SourceLink{}, Note: EvidenceNote}
+	if si, ok, err := q.S.Info(ctx, q.Snapshot); err != nil {
+		return nil, err
+	} else if ok && si.Source == "head" {
+		result.WorkingCopy = true
+		return result, nil
+	}
 	repos, err := q.Repos(ctx)
 	if err != nil {
 		return nil, err
@@ -149,8 +160,34 @@ func (q *Q) EvidenceFor(ctx context.Context, repo, revision, ref string, helpers
 	if err != nil {
 		return nil, err
 	}
+	// walk skips its start set, so a test inside an aggregate anchor (a Go
+	// package's own _test.go) could never be its caller: walk callers from the
+	// anchor's non-test functions only.
+	callersFrom := ids
+	if len(ids) > 1 {
+		var code []string
+		for _, id := range ids {
+			f, err := q.get(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if f == nil {
+				continue
+			}
+			if _, test := q.contextAndTest(ctx, *f); !test {
+				code = append(code, id)
+			}
+		}
+		if len(code) > 0 {
+			callersFrom = code
+		}
+	}
 	for _, reverse := range []bool{true, false} {
-		hops, err := q.walk(ctx, ids, 1, reverse)
+		start := ids
+		if reverse {
+			start = callersFrom
+		}
+		hops, err := q.walk(ctx, start, 1, reverse)
 		if err != nil {
 			return nil, err
 		}
@@ -174,7 +211,16 @@ func (q *Q) EvidenceFor(ctx context.Context, repo, revision, ref string, helpers
 			result.Links = append(result.Links, l)
 		}
 	}
-	rows, err := q.S.DB.QueryContext(ctx, `SELECT DISTINCT table_id FROM table_refs WHERE snapshot_id=? AND repo=? AND (function_id=? OR (?='file' AND file=?)) ORDER BY table_id`, q.Snapshot, name, e.ID, e.Kind, e.File)
+	// A table anchor's functions are the ones that mention it: it lists no
+	// other tables. Every other anchor lists what its functions mention.
+	if e.Kind == "table" {
+		return result, nil
+	}
+	fns, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.S.DB.QueryContext(ctx, `SELECT DISTINCT table_id FROM table_refs WHERE snapshot_id=? AND repo=? AND (function_id IN (SELECT value FROM json_each(?)) OR (?='file' AND file=?)) ORDER BY table_id`, q.Snapshot, name, string(fns), e.Kind, e.File)
 	if err != nil {
 		return nil, err
 	}
@@ -192,6 +238,9 @@ func (q *Q) EvidenceFor(ctx context.Context, repo, revision, ref string, helpers
 func (e *Evidence) Doc() *output.Doc {
 	d := &output.Doc{}
 	d.H("map %s · %s@%s · %s", e.Snapshot, e.Repo, e.Revision, e.Status)
+	if e.WorkingCopy {
+		d.L("this map is of working copies, uncommitted files included: it answers for no commit; use a main map")
+	}
 	for _, rev := range e.Mapped {
 		d.L("mapped %s (not used)", rev)
 	}

@@ -3,6 +3,9 @@ package query
 import (
 	"strings"
 	"testing"
+
+	"github.com/shermanhuman/cartographer/internal/store"
+	"github.com/shermanhuman/cartographer/internal/testfixture"
 )
 
 func TestEvidenceRequiresExactMap(t *testing.T) {
@@ -81,4 +84,47 @@ func TestEventEvidence(t *testing.T) {
 	if err != nil || len(clause.Links) != 1 || clause.Links[0].ID != fn {
 		t.Fatal(clause, err)
 	}
+}
+
+// A head map holds working copies, uncommitted files included: its repo row's
+// revision is HEAD, but the files mapped need not be that commit's (review M1).
+func TestEvidenceRefusesAWorkingCopyMap(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if _, err := s.Import(t.Context(), testfixture.V2As(t, "v2", "snapshot-20261120T000000Z-head", "head")); err != nil {
+		t.Fatal(err)
+	}
+	q, err := New(t.Context(), s, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := q.EvidenceFor(t.Context(), "https://github.com/example/admin", strings.Repeat("c", 40), v2Route, nil)
+	if err != nil || e.Status != "unavailable" || e.Anchor != nil || len(e.Links) > 0 || len(e.Mapped) > 0 || !e.WorkingCopy {
+		t.Fatalf("%+v %v", e, err)
+	}
+	has(t, e.Doc().Render(0), "working copies", EvidenceNote)
+}
+
+// An aggregate anchor lists its own test code that calls it (review M2) and
+// the tables its functions mention (review M3).
+func TestModuleEvidenceListsItsOwnTestsAndTables(t *testing.T) {
+	q := newQ(t)
+	const mod = "shop-app:Shop.Orders"
+	const inPackage = "shop-app:Shop.Orders.test_inline/0"
+	for _, stmt := range []string{
+		`INSERT INTO functions (snapshot_id, id, repo, module, name, arity, min_arity, kind, file, line, test) SELECT snapshot_id, '` + inPackage + `', repo, module, 'test_inline', 0, 0, kind, file, 40, 1 FROM functions WHERE id = 'shop-app:Shop.Orders.total/1'`,
+		`INSERT INTO calls (snapshot_id, from_id, to_id, target, kind, repo, file, line, precision) SELECT snapshot_id, '` + inPackage + `', 'shop-app:Shop.Orders.total/1', 'total', 'call', repo, file, 41, 'precise' FROM functions WHERE id = 'shop-app:Shop.Orders.total/1'`,
+	} {
+		if _, err := q.S.DB.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, err := q.EvidenceFor(t.Context(), "https://github.com/example/shop-app", strings.Repeat("a", 40), mod, nil)
+	if err != nil || e.Status != "ok" {
+		t.Fatal(e, err)
+	}
+	has(t, e.Doc().Render(0), "test "+inPackage, "test shop-app:Shop.OrdersTest.test_total/1", "table public.orders")
 }
