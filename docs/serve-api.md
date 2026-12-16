@@ -95,3 +95,45 @@ What a project's Start here page shows, for the chosen snapshot (`?project=` or 
 ### Explanations on entities
 
 `GET /api/entity/{id}` adds `explanation` for a module, route or context: the summary written about it (`id`, `kind`, `title`, `summary`, `body`, `status`, `stale`, `reasons`), or `null`. Each of a module's `functions` carries its own, or else its module's with `"of": "module"`. A context also carries `area`, the area that lists it, or `null`. The UI shows them at the top of the inspector, with ⚠ when `stale`.
+
+## Evidence at a revision
+
+`GET /api/evidence?snapshot=ID&repo=URL&revision=SHA&id=ENTITY` answers for one imported snapshot. Use the exact repository URL and full revision from `/api/snapshots`. Give the entity ID or exact label from `find`. Repeat `helper=ID` to check known fixture, driver or doc IDs in the same repo. The CLI accepts those IDs as trailing arguments. Agents can use `map_evidence` with `repo`, `revision`, `id` and optional `helpers` in their selected snapshot.
+
+Version 1 returns the snapshot ID, requested repo and revision, status, optional anchor, links and `note`, which always reads "Source evidence only. No verification was run." Only `ok` resolved an anchor. `unavailable` means that revision of the repository is absent in this snapshot: nothing else is substituted, and `mapped` names the revisions the snapshot does hold for that URL. A map of working copies (`refresh --head`) answers `unavailable` for every revision with `working_copy: true`: its files may hold uncommitted edits, so it stands for no commit. `missing` means no exact anchor in this repo. For `ambiguous`, use an explicit ID or narrow the map. An unknown snapshot gives HTTP 404. The CLI prints every answer and exits 1 unless the status is `ok`.
+
+- Source links carry the mapped repository name, revision and file location. Check these before using evidence across repositories. Expand any linked ID with `show` in the same snapshot.
+- Callers, callees and test callers show static edges and their precision, up to eight each. For a module, package, context or file anchor they cover all its functions, and its own test functions that call them count as test callers. `omitted` counts further edges. Use `callers` or `callees` to explore them. Event provenance distinguishes sends to a shared handler. A single clause points back to its containing function.
+- Handwritten citations carry their annotation review status, including fingerprint drift. Table mentions are candidates, from the anchor's functions (or a file anchor's file). Documentation links identify mentions. A helper tagged `supplied` was named by the caller. Check `missing_helpers` for broken references.
+- These are pointers to code, never a test result. Missing links can also mean extraction gaps. For a helper's prerequisites and cleanup, follow the pinned code and documentation. No commands are executed by this lookup.
+
+### Try a known test fixture
+
+From this repository with the current CLI built, use a temporary store.
+
+```sh
+scratch=$(mktemp -d)
+cartographer import testdata/workspace-mini/snapshot --db "$scratch/map.db"
+cartographer evidence --db "$scratch/map.db" --snapshot snapshot-20261015T120000Z \
+  https://github.com/example/shop-app aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+  Shop.Orders.total/1 file:shop-app:test/shop/orders_test.exs --format json
+```
+
+Look for the supplied helper and the separate test caller `Shop.OrdersTest.test_total/1`. Change the revision by one character and expect `unavailable`, the mapped `aaaa…` revision named but unused, and exit status 1. Remove the temporary store when finished.
+
+### Project listing and a browser example
+
+On a snapshot containing the Cartographer CLI at the checkout's commit, run
+
+```sh
+cartographer evidence https://github.com/shermanhuman/cartographer "$(git rev-parse HEAD)" \
+  cartographer:cmd/cartographer.projectCmd/4 \
+  cartographer:cmd/cartographer.cliProject/1 \
+  cartographer:cmd/cartographer.TestProjectListStore/1
+```
+
+The first helper builds a temporary checkout from a local bare Git repository. To discover it independently, ask for evidence on `cartographer:cmd/cartographer.TestProjectCommands/1` and look for the `cliProject` callee. With Go and Git installed, `go test ./cmd/cartographer -run '^TestProjectCommands$' -count=1` exercises that helper and cleans up the checkout. In the standalone browser, select the same snapshot and inspect the function's source and callees.
+
+Before #72 the second helper is absent. On a checkout containing #72, `go test ./cmd/cartographer -run '^TestProjectListStore$' -count=1` exercises a named store and the legacy empty value with Go and Git installed. The test cleans up its temporary directory.
+
+For a Phoenix app use its mapped repository URL, revision and the full `handle_event/3` ID. Its callers are the template clicks and hook `pushEvent` calls that send each event, with their provenance; a single clause (`…handle_event/3|name`) links back to its function. Inspect each caller's provenance before selecting an entry point. Exercise those actions with the app's own test users and disposable data. A link to the handler alone cannot establish that access works.

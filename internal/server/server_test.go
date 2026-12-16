@@ -745,3 +745,38 @@ func TestModuleLabel(t *testing.T) {
 		t.Errorf("unnamed module: %q", got)
 	}
 }
+
+func TestEvidenceAPI(t *testing.T) {
+	srv := newServer(t, true)
+	path := "/api/evidence?repo=https://github.com/example/shop-app&revision=" + strings.Repeat("a", 40) + "&id=shop-app:Shop.Orders.total/1"
+	get(t, srv, path+"&snapshot=missing", 404)
+	body, _ := get(t, srv, path+"&snapshot="+snap, 200)
+	var v query.Evidence
+	if err := json.Unmarshal([]byte(body), &v); err != nil || v.Snapshot != snap || v.Version != 1 || v.Status != "ok" || v.Anchor == nil || v.Note != query.EvidenceNote {
+		t.Fatal(body, err)
+	}
+	if !strings.Contains(body, "orders_test.exs") {
+		t.Fatal(body)
+	}
+	shard := getJSON[obj](t, srv, "/api/entity/"+url.PathEscape(v.Anchor.ID)+"?snapshot="+snap)
+	browser := asObj(asObj(shard["functions"])[v.Anchor.ID])
+	if browser["url"] != v.Anchor.URL {
+		t.Fatalf("browser source %v disagrees with evidence %s", browser["url"], v.Anchor.URL)
+	}
+	callers := list(browser["in"])
+	if len(callers) != 2 {
+		t.Fatal(callers)
+	}
+	for _, edge := range callers {
+		id := asObj(edge)["id"]
+		found := false
+		for _, link := range v.Links {
+			if link.ID == id && (link.Relation == "caller" || link.Relation == "test") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("browser caller %v absent from evidence", id)
+		}
+	}
+}

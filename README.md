@@ -222,6 +222,9 @@ its flags. The queries (`status`, `find`, `show`, `callers`, `callees`,
 `impact`, `path`, `table`, `context`) take `--budget` and `--format json`;
 `find`, `callers`, `callees` and `impact` also page with `--limit`/`--offset`.
 
+Use [`evidence`](docs/serve-api.md#evidence-at-a-revision) for pinned source, test and helper links.
+Its `--format json` returns the versioned API object. Agents can use `map_evidence`.
+
 The user config, `~/.config/cartographer/config.toml` (`$CARTOGRAPHER_CONFIG`,
 or under `$XDG_CONFIG_HOME`), records local workspaces and published ones,
 and where checkouts live when they aren't siblings of the repository you
