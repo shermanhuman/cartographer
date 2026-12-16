@@ -80,11 +80,16 @@ for missing ones. The project repository itself holds configuration only.
 `project list` and `map_status` identify the registered source.
 
 Each refresh reads the repositories accessible to the active GitHub
-account through `gh api user/repos`. Untagged members leave the next map.
-New or replaced repositories require another interactive `project add`
-because builds can execute their code. An empty list, ambiguous names or
-failed discovery leaves the last good map in place. Topic registration
-does not support `--yes` or building from the project folder with `--head`.
+account through `gh api user/repos` and builds only the repositories you
+approved, by GitHub id. Untagged members leave the next map, and status
+names them. A newly tagged repository, or a different repository under an
+approved one's name, waits: status lists it as awaiting your review, the
+rest of the map keeps refreshing, and its code runs only after another
+interactive `project add`, which marks each change `+` new, `~` replaced
+or `-` removed before asking. An empty list, ambiguous names, failed
+discovery or no approved member left keeps the last good map in place.
+Topic registration does not support `--yes` or building from the project
+folder with `--head`.
 
 ### List members in an anchor repository
 
