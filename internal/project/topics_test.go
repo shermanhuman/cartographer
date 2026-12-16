@@ -200,3 +200,38 @@ func TestAwaitingReviewCommand(t *testing.T) {
 		t.Fatalf("want %q in\n%s", want, p)
 	}
 }
+
+// A same-name replacement's clone hint works as pasted although the
+// replaced repository's checkout holds the short-name folder.
+func TestCloneCommandForSameNameReplacement(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "gitconfig")
+	bare := filepath.Join(dir, "other-admin.git")
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	run("git", "init", "-q", "--bare", bare)
+	if err := os.WriteFile(cfg, []byte("[url \""+bare+"\"]\n\tinsteadOf = https://github.com/other/admin\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root := filepath.Join(dir, "my project")
+	if err := os.MkdirAll(filepath.Join(root, "admin", ".git"), 0o755); err != nil { // acme/admin's checkout
+		t.Fatal(err)
+	}
+	cmd := project.CloneCommand("other/admin", []string{root})
+	run("sh", "-c", cmd)
+	if _, err := os.Stat(filepath.Join(root, "other-admin", ".git")); err != nil {
+		t.Fatalf("%s: %v", cmd, err)
+	}
+	if again := project.CloneCommand("other/admin", []string{root}); !strings.Contains(again, "other-admin-2") {
+		t.Fatalf("taken again, want a numbered folder: %s", again)
+	}
+	if free := project.CloneCommand("acme/sales", []string{root}); !strings.HasSuffix(free, "/sales'") {
+		t.Fatalf("a free folder keeps its short name: %s", free)
+	}
+}
