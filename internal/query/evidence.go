@@ -4,10 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/shermanhuman/cartographer/internal/output"
 )
+
+// EvidenceNote ends every evidence answer, in text and JSON: links point at
+// code and tests, and nothing was run to produce them.
+const EvidenceNote = "Source evidence only. No verification was run."
 
 // Evidence describes the selected snapshot only. It never runs a test or reads
 // a working tree to fill gaps in a historical map.
@@ -21,6 +26,10 @@ type Evidence struct {
 	Links    []SourceLink `json:"links"`
 	Missing  []string     `json:"missing_helpers,omitempty"`
 	Omitted  int          `json:"omitted,omitempty"`
+	// Mapped lists, for an unavailable revision, the revisions this snapshot
+	// holds for the same URL. They are named, never used.
+	Mapped []string `json:"mapped,omitempty"`
+	Note   string   `json:"note"`
 }
 
 type SourceLink struct {
@@ -37,7 +46,7 @@ type SourceLink struct {
 // Helper references are exact entity IDs in the same repo. They describe
 // caller-supplied associations, independently of test edges in the graph.
 func (q *Q) EvidenceFor(ctx context.Context, repo, revision, ref string, helpers []string) (*Evidence, error) {
-	result := &Evidence{Version: 1, Snapshot: q.Snapshot, Repo: repo, Revision: revision, Status: "unavailable", Links: []SourceLink{}}
+	result := &Evidence{Version: 1, Snapshot: q.Snapshot, Repo: repo, Revision: revision, Status: "unavailable", Links: []SourceLink{}, Note: EvidenceNote}
 	repos, err := q.Repos(ctx)
 	if err != nil {
 		return nil, err
@@ -55,6 +64,13 @@ func (q *Q) EvidenceFor(ctx context.Context, repo, revision, ref string, helpers
 		}
 	}
 	if name == "" {
+		for _, r := range repos {
+			if repo != "" && r.URL == repo && r.Revision != "" {
+				result.Mapped = append(result.Mapped, r.Revision)
+			}
+		}
+		slices.Sort(result.Mapped)
+		result.Mapped = slices.Compact(result.Mapped)
 		return result, nil
 	}
 	result.Status = "missing"
@@ -176,7 +192,11 @@ func (q *Q) EvidenceFor(ctx context.Context, repo, revision, ref string, helpers
 func (e *Evidence) Doc() *output.Doc {
 	d := &output.Doc{}
 	d.H("map %s · %s@%s · %s", e.Snapshot, e.Repo, e.Revision, e.Status)
+	for _, rev := range e.Mapped {
+		d.L("mapped %s (not used)", rev)
+	}
 	if e.Anchor == nil {
+		d.F(EvidenceNote)
 		return d
 	}
 	d.H("%s  %s", e.Anchor.ID, e.Anchor.URL)
@@ -196,6 +216,6 @@ func (e *Evidence) Doc() *output.Doc {
 	if e.Omitted > 0 {
 		d.F("%d more links · expand with callers or callees", e.Omitted)
 	}
-	d.F("Source evidence only. No verification was run.")
+	d.F(EvidenceNote)
 	return d
 }

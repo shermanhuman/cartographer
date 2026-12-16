@@ -17,6 +17,7 @@ func TestEvidenceRequiresExactMap(t *testing.T) {
 		{repo, rev, "total", "missing"},
 		{repo, rev, "shop-app:Moved/3", "missing"},
 		{repo, rev[:7], id, "unavailable"},
+		{repo, rev[:39] + "b", id, "unavailable"},
 		{repo + "-fork", rev, id, "unavailable"},
 		{"https://github.com/example/shop-worker", strings.Repeat("b", 40), id, "missing"},
 	} {
@@ -24,9 +25,21 @@ func TestEvidenceRequiresExactMap(t *testing.T) {
 		if err != nil || e.Status != tc.status {
 			t.Fatalf("%+v got %+v %v", tc, e, err)
 		}
+		text := e.Doc().Render(0)
+		if e.Note != EvidenceNote || !strings.Contains(text, EvidenceNote) {
+			t.Fatalf("%+v: no-run note missing\n%s", tc, text)
+		}
 		if e.Status != "ok" {
 			if e.Anchor != nil || len(e.Links) > 0 {
 				t.Fatal(e)
+			}
+			// Only the requested URL's own mapped commit, never a fork's or another repo's.
+			wantMapped := tc.status == "unavailable" && tc.url == repo
+			if got := len(e.Mapped) == 1 && e.Mapped[0] == rev; got != wantMapped || (!wantMapped && len(e.Mapped) > 0) {
+				t.Fatalf("%+v: mapped %v", tc, e.Mapped)
+			}
+			if wantMapped && !strings.Contains(text, "mapped "+rev) {
+				t.Fatalf("%+v: mapped commit missing from text\n%s", tc, text)
 			}
 			continue
 		}

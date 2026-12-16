@@ -752,7 +752,7 @@ func TestEvidenceAPI(t *testing.T) {
 	get(t, srv, path+"&snapshot=missing", 404)
 	body, _ := get(t, srv, path+"&snapshot="+snap, 200)
 	var v query.Evidence
-	if err := json.Unmarshal([]byte(body), &v); err != nil || v.Snapshot != snap || v.Version != 1 || v.Status != "ok" || v.Anchor == nil {
+	if err := json.Unmarshal([]byte(body), &v); err != nil || v.Snapshot != snap || v.Version != 1 || v.Status != "ok" || v.Anchor == nil || v.Note != query.EvidenceNote {
 		t.Fatal(body, err)
 	}
 	if !strings.Contains(body, "orders_test.exs") {
