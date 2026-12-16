@@ -525,6 +525,9 @@ without another prompt. Nothing is written into the checkouts but refs/cartograp
 				if rerr != nil && line == "" && reg.Membership == "" {
 					return errors.New("not registered: no answer on stdin (pass --yes to register without asking)")
 				}
+				if change != nil {
+					return fmt.Errorf("nothing changed: project %s keeps the members you approved before", reg.Name)
+				}
 				return errors.New("not registered")
 			}
 		}

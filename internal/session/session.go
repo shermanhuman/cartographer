@@ -385,7 +385,7 @@ func (s *Session) projectReport(ctx context.Context, m *memo, id string, reg *pr
 	v.Manifest, _ = s.Store.Manifest(ctx, id)
 	rep.Lead, rep.Detail, rep.Title, rep.Problems = v.Lead(), v.Detail(), v.Label(), v.Problems()
 	if reg.Anchor != "" {
-		rep.Hints = append(rep.Hints, "registered membership via "+reg.MembershipSource())
+		rep.Hints = append(rep.Hints, "membership: "+reg.MembershipSource())
 	}
 	return rep
 }

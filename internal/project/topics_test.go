@@ -26,6 +26,7 @@ func TestTopicMembership(t *testing.T) {
 	}
 	write("gh", `#!/bin/sh
 [ "$*" = "api --hostname github.com --paginate --slurp user/repos?per_page=100" ] || exit 1
+[ "$(cat "$TOPIC_FIXTURE")" = fail ] && { echo 'gh: HTTP 401: Bad credentials' >&2; exit 1; }
 cat "$TOPIC_FIXTURE"
 `)
 	t.Setenv("PATH", x.dir+":"+os.Getenv("PATH"))
@@ -75,6 +76,7 @@ cat "$TOPIC_FIXTURE"
 	}
 	// A failed discovery changes neither the registration nor the map.
 	for _, bad := range []string{
+		"fail",
 		"broken",
 		first + `[{"id":44,"full_name":"other/project-shop","topics":[]}]]`,
 		"[[]]",
@@ -85,6 +87,9 @@ cat "$TOPIC_FIXTURE"
 		_, err := x.runner().Cycle(context.Background(), "shop", true)
 		if err == nil {
 			t.Fatalf("%s: refresh succeeded", bad)
+		}
+		if bad == "fail" && !strings.Contains(err.Error(), "HTTP 401: Bad credentials") {
+			t.Fatalf("gh's reason dropped: %v", err)
 		}
 		r, err := project.Load(x.state, "shop")
 		if err != nil || len(r.Members) != 2 {

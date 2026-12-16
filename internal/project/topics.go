@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -29,6 +30,12 @@ func topicMembers(ctx context.Context, name, home string) ([]MemberSpec, error) 
 	topic := "project-" + name
 	raw, err := exec.CommandContext(ctx, "gh", "api", "--hostname", "github.com", "--paginate", "--slurp", "user/repos?per_page=100").Output()
 	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			if msg := lastLine(string(ee.Stderr)); msg != "" {
+				err = fmt.Errorf("%w: %s", err, msg) // gh's own reason, e.g. HTTP 401: Bad credentials
+			}
+		}
 		return nil, fmt.Errorf("cannot read topic %s with gh (check gh auth status): %w", topic, err)
 	}
 	var pages [][]struct {
@@ -199,4 +206,10 @@ func reviewCommand(dir, db string) string {
 		cmd += " --db " + shellQuote(db)
 	}
 	return cmd
+}
+
+// lastLine is the last non-blank line of s, trimmed.
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }

@@ -501,8 +501,8 @@ func TestTopicMembershipChanges(t *testing.T) {
 	list(`{"id":3,"full_name":"acme/worker","topics":["project-solo"]},{"id":4,"full_name":"other/extra","topics":["project-solo"]}`)
 	stdin = strings.NewReader("n\n")
 	var buf bytes.Buffer
-	if err := run(context.Background(), []string{"project", "add", co, "--db", db}, &buf); err == nil {
-		t.Fatal("registered without a yes")
+	if err := run(context.Background(), []string{"project", "add", co, "--db", db}, &buf); err == nil || !strings.Contains(err.Error(), "keeps the members you approved before") {
+		t.Fatalf("declined review: %v", err)
 	}
 	out := buf.String()
 	for _, want := range []string{
