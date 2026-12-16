@@ -371,7 +371,11 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 				}
 				fmt.Fprintf(w, "  %s  %s\n", m.Repo, p)
 			}
-			fmt.Fprintf(w, "  store %s\n", reg.Store)
+			if reg.Store == "" { // registered before stores were recorded
+				fmt.Fprintln(w, "  no store recorded")
+			} else {
+				fmt.Fprintf(w, "  store %s\n", reg.Store)
+			}
 			if st, err := project.LoadState(sd, reg.Name); err == nil {
 				switch {
 				case st.Attempt.IsZero():
