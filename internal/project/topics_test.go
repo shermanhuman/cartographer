@@ -75,22 +75,23 @@ cat "$TOPIC_FIXTURE"
 		}
 		return &project.View{Reg: reg, State: st, Now: x.clock()}
 	}
-	// A failed discovery changes neither the registration nor the map.
-	for _, bad := range []string{
-		"fail",
-		"broken",
-		first + `[{"id":44,"full_name":"other/project-shop","topics":[]}]]`,
-		"[[]]",
+	// A failed discovery changes neither the registration nor the map. Each
+	// fixture isolates one check: want is the reason it must give.
+	for _, c := range []struct{ repos, want string }{
+		{"fail", "HTTP 401: Bad credentials"},
+		{"broken", "reading GitHub repositories"},
+		{first + `[{"id":44,"full_name":"other/project-shop","topics":[]}]]`, "ambiguous project repositories"},
+		{first + `[{"id":5,"full_name":"other/admin","topics":["project-shop"]}]]`, "with the same repository name"},
+		{`[[{"id":2,"full_name":"acme/admin","topics":["project-shop"]},{"id":4,"full_name":"acme/sales","topics":["project-shop"]}]]`, "cannot see project repository"},
+		{`[[{"id":1,"full_name":"acme/project-shop","topics":["project-shop"]},{"id":3,"full_name":"acme/infra","topics":["project-other"]}]]`, "no visible members"},
+		{"[[]]", "cannot see project repository"},
 		// Every approved member replaced: nothing approved is left to build.
-		`[[{"id":1,"full_name":"acme/project-shop","topics":[]},{"id":9,"full_name":"acme/admin","topics":["project-shop"]},{"id":8,"full_name":"other/sales","topics":["project-shop"]}]]`,
+		{`[[{"id":1,"full_name":"acme/project-shop","topics":[]},{"id":9,"full_name":"acme/admin","topics":["project-shop"]},{"id":8,"full_name":"other/sales","topics":["project-shop"]}]]`, "no approved member is still tagged"},
 	} {
-		write("repos", bad)
+		write("repos", c.repos)
 		_, err := x.runner().Cycle(context.Background(), "shop", true)
-		if err == nil {
-			t.Fatalf("%s: refresh succeeded", bad)
-		}
-		if bad == "fail" && !strings.Contains(err.Error(), "HTTP 401: Bad credentials") {
-			t.Fatalf("gh's reason dropped: %v", err)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("%s: want %q, got %v", c.repos, c.want, err)
 		}
 		r, err := project.Load(x.state, "shop")
 		if err != nil || len(r.Members) != 2 {
