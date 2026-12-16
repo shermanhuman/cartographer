@@ -102,7 +102,12 @@ func refreshOne(ctx context.Context, w io.Writer, c *common, s *store.Store, nam
 	sd := project.StateDir()
 	if _, err := project.Load(sd, name); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return project.Result{}, fmt.Errorf("project %s is not registered (cartographer project add <checkout>)", name)
+			ucfg, cerr := userconfig.Load()
+			if cerr != nil {
+				return project.Result{}, cerr
+			}
+			db, _ := filepath.Abs(c.db)
+			return project.Result{}, project.NotRegistered(ctx, name, db, ucfg.Checkouts, ucfg.Roots())
 		}
 		return project.Result{}, err
 	}
@@ -454,7 +459,11 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 			if project.SamePath(old.Store, store.Resolve(reg.Store)) {
 				reg.Store = old.Store // the same store, however it was spelled
 			}
-			fmt.Fprintf(w, "project %s is already registered (anchor %s, store %s); registering replaces it\n", reg.Name, old.Anchor, old.Store)
+			stored := "store " + old.Store
+			if old.Store == "" { // registered before stores were recorded
+				stored = "no store recorded"
+			}
+			fmt.Fprintf(w, "project %s is already registered (anchor %s, %s); registering replaces it\n", reg.Name, old.Anchor, stored)
 		}
 		fmt.Fprintf(w, "project %s, anchor %s:\n", reg.Name, reg.Anchor)
 		for _, m := range reg.Members {

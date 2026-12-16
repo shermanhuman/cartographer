@@ -54,6 +54,7 @@ type Failure struct {
 	Commit  string    `json:"commit,omitempty"`
 	Step    string    `json:"step"`
 	Message string    `json:"message"`
+	Advice  string    `json:"advice,omitempty"` // the command ending Message (Advised)
 	Log     string    `json:"log,omitempty"`
 }
 

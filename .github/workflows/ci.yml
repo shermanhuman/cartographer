@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, rc]
   pull_request:
 permissions:
   contents: read
@@ -20,6 +20,8 @@ jobs:
       # TypeScript); the Go tests below find it with `mise where`.
       - name: Install the TypeScript pin
         run: mise install node@26.12.1 npm:typescript@6.0.3
+      - name: Sugarhouse deployment tests
+        run: scripts/deploy_test.sh
       - name: Format
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: Vet

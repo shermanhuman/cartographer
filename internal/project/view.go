@@ -52,23 +52,28 @@ func in(d time.Duration) string {
 }
 
 // firstLine is a message's first line, with its last line too when it has
-// several (a command's error, then the end of its stderr).
-func firstLine(s string) string {
+// several (a command's error, then the end of its stderr), cut at 200
+// bytes. advice is the command ending a one-line message (Failure.Advice):
+// it stays whole, and only the prose before it is shortened.
+func firstLine(s, advice string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	s = strings.TrimSpace(lines[0])
+	tail := ""
 	if n := len(lines); n > 1 {
 		if last := strings.TrimSpace(lines[n-1]); last != "" {
 			s += " … " + last
 		}
+	} else if advice != "" && strings.HasSuffix(s, advice) {
+		s, tail = strings.TrimSpace(strings.TrimSuffix(s, advice)), " "+advice
 	}
-	if len(s) > 200 {
-		cut := 200
+	if limit := max(0, 200-len(tail)); len(s) > limit {
+		cut := limit
 		for cut > 0 && !utf8.RuneStart(s[cut]) {
 			cut--
 		}
 		s = s[:cut] + "…"
 	}
-	return s
+	return strings.TrimSpace(s + tail)
 }
 
 // Label is the header's map name: 8 hex digits of the map id.
@@ -191,7 +196,7 @@ func (v *View) Problems() []string {
 				retry = "retry at the next use"
 			}
 		}
-		s := fmt.Sprintf("behind the fetched commits: %s: %s; %s or `cartographer refresh`", what, firstLine(f.Message), retry)
+		s := fmt.Sprintf("behind the fetched commits: %s: %s; %s or `cartographer refresh`", what, firstLine(f.Message, f.Advice), retry)
 		if f.Log != "" {
 			s += " (log: " + f.Log + ")"
 		}
@@ -207,7 +212,7 @@ func (v *View) Problems() []string {
 		if f.Error == "" {
 			continue
 		}
-		s := fmt.Sprintf("%s fetch failed %s: %s", n, ago(v.Now.Sub(f.At)), firstLine(f.Error))
+		s := fmt.Sprintf("%s fetch failed %s: %s", n, ago(v.Now.Sub(f.At)), firstLine(f.Error, ""))
 		if f.Commit != "" {
 			s += "; using its last fetched commit " + short(f.Commit)
 		}

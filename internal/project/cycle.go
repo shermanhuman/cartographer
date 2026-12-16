@@ -96,6 +96,10 @@ func (r *Runner) fail(ctx context.Context, name string, st *State, digest string
 	if errors.As(err, &se) {
 		f.Repo, f.Commit, f.Step, f.Message = se.Repo, se.Commit, se.Step, se.Err.Error()
 	}
+	var ad *Advised
+	if errors.As(err, &ad) {
+		f.Advice = ad.Advice
+	}
 	st.Failed = f
 	if serr := SaveState(r.StateDir, name, st); serr != nil {
 		return errors.Join(err, serr)
@@ -109,20 +113,43 @@ var prune = func(ctx context.Context, s *store.Store) error { return s.Prune(ctx
 // hookLocked runs at the start of every cycle, under the lock (tests).
 var hookLocked = func() {}
 
+// Advised is an error that ends in the command recovering from it. The
+// header keeps Advice whole when it shortens the message.
+type Advised struct{ Problem, Advice string }
+
+func (e *Advised) Error() string { return e.Problem + ": " + e.Advice }
+
 // ErrWrongStore is a main cycle asked to build into a store other than the
 // one its project was registered with.
-type ErrWrongStore struct{ Project, Entry, Store, DB string }
+// Target is what `project add` takes to register it again (addTarget).
+type ErrWrongStore struct{ Project, Target, Store, DB string }
 
 func (e *ErrWrongStore) Error() string {
 	if e.Store == "" {
-		return fmt.Sprintf("project %s records no store: run `cartographer project add` for it again", e.Project)
+		return fmt.Sprintf("project %s records no store: run cartographer project add %s --db %s", e.Project, shellQuote(e.Target), shellQuote(e.DB))
 	}
-	target := e.Entry // the checkout the project was registered from
-	if target == "" {
-		target = "<member checkout>"
-	}
+	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `cartographer project add %s --db %s --move` to move it", e.Project, e.Store, e.DB, shellQuote(e.Store), shellQuote(e.Target), shellQuote(e.DB))
+}
 
-	return fmt.Sprintf("project %s builds its maps into %s (recorded by project add), not %s: pass --db %s, or run `cartographer project add %s --db %s --move` to move it", e.Project, e.Store, e.DB, e.Store, shellQuote(target), shellQuote(e.DB))
+// addTarget is what `project add` takes to register reg again, in order:
+// checkout dir when its own identity (origin first, as project add reads
+// it) is one of reg's repos, else the anchor's recorded checkout when it
+// still identifies as the anchor, else the anchor's owner/name. A fork
+// clone's origin names the fork, which project add would take for the
+// anchor. project add owner/name looks only in [checkouts] and the roots,
+// so a project registered from outside them needs a checkout path.
+func addTarget(ctx context.Context, reg *Registration, dir string) string {
+	if dir != "" {
+		if slug := Identify(ctx, dir); slug != "" {
+			if _, ok := reg.Member(slug); ok || strings.EqualFold(slug, reg.Anchor) {
+				return dir
+			}
+		}
+	}
+	if m, ok := reg.Member(reg.Anchor); ok && m.Path != "" && strings.EqualFold(Identify(ctx, m.Path), reg.Anchor) {
+		return m.Path
+	}
+	return reg.Anchor
 }
 
 func (r *Runner) cycle(ctx context.Context, name string, force bool) (Result, error) {
@@ -132,7 +159,7 @@ func (r *Runner) cycle(ctx context.Context, name string, force bool) (Result, er
 	if reg, err := Load(r.StateDir, name); errors.Is(err, os.ErrNotExist) {
 		return Result{}, fmt.Errorf("project %s is not registered", name)
 	} else if err == nil && !reg.InStore(r.DB) {
-		return Result{}, &ErrWrongStore{Project: name, Entry: reg.Entry, Store: reg.Store, DB: r.DB}
+		return Result{}, &ErrWrongStore{Project: name, Target: addTarget(ctx, reg, reg.Entry), Store: reg.Store, DB: r.DB}
 	}
 	now := r.now().UTC()
 	st, err := LoadState(r.StateDir, name)
@@ -375,7 +402,7 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 	anchor, _ := reg.Member(reg.Anchor)
 	anchor.Repo = reg.Anchor
 	if anchor.Path = r.locate(ctx, reg, reg.Anchor); anchor.Path == "" {
-		return nil, &StepError{reg.Anchor, "", "checkout", fmt.Errorf("no checkout (nothing is cloned): %s", CloneCommand(reg.Anchor, r.Roots))}
+		return nil, &StepError{reg.Anchor, "", "checkout", &Advised{"no checkout (nothing is cloned)", CloneCommand(reg.Anchor, r.Roots)}}
 	}
 	ac, err := fetchOne(anchor)
 	if err != nil {
@@ -386,7 +413,10 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 		return nil, err
 	}
 	if as.Project != reg.Name {
-		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("%s names project %q, but it is registered as %q (cartographer project remove %s, then project add again)", SettingsFile, as.Project, reg.Name, reg.Name)}
+		return nil, &StepError{reg.Anchor, ac, "settings", &Advised{
+			fmt.Sprintf("%s names project %q, but it is registered as %q", SettingsFile, as.Project, reg.Name),
+			fmt.Sprintf("run cartographer project remove %s && cartographer project add %s --db %s", shellQuote(reg.Name), shellQuote(addTarget(ctx, reg, anchor.Path)), shellQuote(r.DB)),
+		}}
 	}
 	if as.Anchor != "" {
 		return nil, &StepError{reg.Anchor, ac, "settings", fmt.Errorf("the anchor's %s names another anchor, %s", SettingsFile, as.Anchor)}
@@ -411,7 +441,7 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 		for _, m := range missing {
 			cmds = append(cmds, CloneCommand(m, r.Roots))
 		}
-		return nil, &StepError{missing[0], "", "checkout", fmt.Errorf("no checkout for %s (nothing is cloned): %s", strings.Join(missing, ", "), strings.Join(cmds, "; "))}
+		return nil, &StepError{missing[0], "", "checkout", &Advised{"no checkout for " + strings.Join(missing, ", ") + " (nothing is cloned)", strings.Join(cmds, "; ")}}
 	}
 
 	inputs := make([]Input, len(members))
@@ -657,8 +687,11 @@ func (r *Runner) Head(ctx context.Context, from string) (Result, error) {
 // shellQuote quotes s for a POSIX shell when it holds anything but plain
 // path characters, so advice with a path can be pasted as is.
 func shellQuote(s string) string {
+	if s == "" {
+		return "''"
+	}
 	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:@<>", r)) {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:@", r)) {
 			return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 		}
 	}
