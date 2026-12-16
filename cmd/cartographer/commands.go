@@ -19,7 +19,7 @@ const (
 // commandFlags lists every command and the flags that apply to it, for
 // validation and `<command> --help`.
 var commandFlags = map[string]string{
-	"status": queryFlags, "show": queryFlags, "entity": queryFlags,
+	"evidence": queryFlags, "status": queryFlags, "show": queryFlags, "entity": queryFlags,
 	"path": queryFlags, "table": queryFlags, "context": queryFlags,
 	"find":    pagedFlags,
 	"callers": pagedFlags + " depth", "callees": pagedFlags + " depth", "impact": pagedFlags + " depth",
@@ -38,7 +38,7 @@ var commandFlags = map[string]string{
 }
 
 // jsonCommands are the queries that --format json applies to.
-var jsonCommands = []string{"status", "find", "show", "entity", "callers", "callees", "impact", "path", "table", "context", "explain"}
+var jsonCommands = []string{"evidence", "status", "find", "show", "entity", "callers", "callees", "impact", "path", "table", "context", "explain"}
 
 func checkFormat(cmd, format string) error {
 	switch format {

@@ -155,3 +155,26 @@ func TestImpactPages(t *testing.T) {
 		t.Errorf("offset 3: (%v)\n%s", isErr, out)
 	}
 }
+
+func TestEvidenceTool(t *testing.T) {
+	out, failed := call(t, session(t, true), "map_evidence", map[string]any{"repo": "https://github.com/example/shop-app", "revision": strings.Repeat("a", 40), "id": "shop-app:Shop.Orders.total/1"})
+	if failed || !strings.Contains(out, "orders_test.exs") {
+		t.Fatal(out)
+	}
+}
+
+func TestEvidenceToolRefusesAnotherCommit(t *testing.T) {
+	rev := strings.Repeat("a", 40)
+	out, failed := call(t, session(t, true), "map_evidence", map[string]any{"repo": "https://github.com/example/shop-app", "revision": rev[:39] + "b", "id": "shop-app:Shop.Orders.total/1"})
+	if failed {
+		t.Fatal(out)
+	}
+	for _, want := range []string{"· unavailable", "mapped " + rev, "No verification was run."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "orders.ex") {
+		t.Errorf("returned code for another commit:\n%s", out)
+	}
+}
