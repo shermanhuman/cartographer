@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,13 +83,31 @@ func CloneCommand(slug string, roots []string) string {
 }
 
 // cloneDest is where CloneCommand clones slug: under the first root, else
-// ~/github, with ~ expanded (a quoted ~ is not).
+// ~/github, with ~ expanded (a quoted ~ is not). When that folder is taken,
+// say by the checkout of a repository slug replaces under the same name,
+// it is <owner>-<name>, with a number added until it is free; the locator
+// finds the clone by its remote either way.
 func cloneDest(slug string, roots []string) string {
 	root := "~/github"
 	if len(roots) > 0 {
 		root = roots[0]
 	}
-	return filepath.Join(fresh.ExpandHome(root), RepoName(slug))
+	root = fresh.ExpandHome(root)
+	dest := filepath.Join(root, RepoName(slug))
+	if !exists(dest) {
+		return dest
+	}
+	owner, _, _ := strings.Cut(slug, "/")
+	dest = filepath.Join(root, owner+"-"+RepoName(slug))
+	for n := 2; exists(dest); n++ {
+		dest = filepath.Join(root, fmt.Sprintf("%s-%s-%d", owner, RepoName(slug), n))
+	}
+	return dest
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
 }
 
 // best picks among matching checkouts: main working trees over linked

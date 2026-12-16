@@ -327,6 +327,11 @@ func (s *Session) scheduleProjects(m *memo) {
 	}
 }
 
+// A topic project's home selects its map without posing as a mapped member.
+func projectHome(reg *project.Registration, co fresh.Checkout) bool {
+	return reg.Membership != "" && co.Root != "" && samePath(reg.Entry, co.Root)
+}
+
 // memberOf names the registered member a checkout holds: by its recorded
 // path, else by any remote naming the member's GitHub URL ("" none).
 func memberOf(ctx context.Context, reg *project.Registration, co fresh.Checkout) string {
@@ -379,6 +384,9 @@ func (s *Session) projectReport(ctx context.Context, m *memo, id string, reg *pr
 	}
 	v.Manifest, _ = s.Store.Manifest(ctx, id)
 	rep.Lead, rep.Detail, rep.Title, rep.Problems = v.Lead(), v.Detail(), v.Label(), v.Problems()
+	if reg.Anchor != "" {
+		rep.Hints = append(rep.Hints, "membership: "+reg.MembershipSource())
+	}
 	return rep
 }
 
@@ -625,7 +633,7 @@ func (s *Session) chooseRepo(ctx context.Context, co fresh.Checkout) (string, st
 		if len(regs) > 0 {
 			reg := regs[0]
 			for _, r := range regs {
-				if memberOf(ctx, r, co) != "" {
+				if memberOf(ctx, r, co) != "" || projectHome(r, co) {
 					reg = r
 				}
 			}
@@ -649,7 +657,7 @@ func (s *Session) chooseRepo(ctx context.Context, co fresh.Checkout) (string, st
 	// The checkout is a registered project's member (by recorded path or
 	// remote): that project, or its first build.
 	for _, reg := range regs {
-		if name := memberOf(ctx, reg, co); name != "" {
+		if name := memberOf(ctx, reg, co); name != "" || projectHome(reg, co) {
 			if id, ok := latest[reg.Name]; ok {
 				return id, name, nil
 			}

@@ -213,10 +213,12 @@ func explainQuery(ctx context.Context, c *common, s *store.Store, workspace stri
 	return q, err
 }
 
-// anchorOf is a registered project's anchor repo name, "" otherwise.
+// anchorOf is a registered project's anchor repo name, "" otherwise. A
+// topic project's anchor is its project repository, which isn't mapped, so
+// it is "" there too and explain uses the first mapped repository.
 func anchorOf(workspace string) string {
 	reg, err := project.Load(project.StateDir(), workspace)
-	if err != nil || reg == nil {
+	if err != nil || reg == nil || reg.Membership != "" {
 		return ""
 	}
 	return project.RepoName(reg.Anchor)

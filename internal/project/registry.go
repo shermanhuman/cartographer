@@ -30,11 +30,13 @@ func StateDir() string {
 	return filepath.Join(dir, "cartographer")
 }
 
-// Registration is a project registered on this machine: its anchor, the
-// member list as last read from the anchor, and each member's checkout.
+// Registration records local trust and checkouts. Anchor is the repository
+// holding project settings. In topic mode it is outside the map, and Members
+// is the approved set against which fresh GitHub results are checked.
 type Registration struct {
-	Name   string `json:"name"`
-	Anchor string `json:"anchor"` // owner/name
+	Name       string `json:"name"`
+	Membership string `json:"membership,omitempty"`
+	Anchor     string `json:"anchor"` // owner/name
 	// Entry is the checkout `project add` was given; members that join
 	// later are looked for beside it first.
 	Entry   string   `json:"entry"`
@@ -67,9 +69,10 @@ func SamePath(a, b string) bool {
 
 // Member is one registered member.
 type Member struct {
-	Repo   string `json:"repo"`             // owner/name
-	Branch string `json:"branch,omitempty"` // as the anchor lists it ("" default)
-	Path   string `json:"path,omitempty"`   // absolute checkout path ("" none found)
+	GitHubID int64  `json:"github_id,omitempty"` // Repository approved in topic mode, even if its name is reused.
+	Repo     string `json:"repo"`                // owner/name
+	Branch   string `json:"branch,omitempty"`    // as the anchor lists it ("" default)
+	Path     string `json:"path,omitempty"`      // absolute checkout path ("" none found)
 }
 
 // Name is the member's name in the map.

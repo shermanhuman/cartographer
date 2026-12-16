@@ -430,3 +430,91 @@ func TestProjectListStore(t *testing.T) {
 		t.Errorf("listing a legacy registration: want the line %q and no bare %q\n%s", "  no store recorded", "  store ", strings.Join(ls, "\n"))
 	}
 }
+
+// A previous --yes command must not grant execution rights to a changing GitHub list.
+func TestTopicRegistrationConsent(t *testing.T) {
+	co, up := cliProject(t)
+	dir := filepath.Dir(up)
+	db := filepath.Join(dir, "carto.db")
+	cli(t, db, "project", "add", co, "--yes")
+	gitIn(t, co, "remote", "set-url", "origin", "git@github.com:acme/project-solo.git")
+	gitIn(t, dir, "config", "--file", os.Getenv("GIT_CONFIG_GLOBAL"), "--add", "url."+filepath.Join(dir, "solo.git")+".insteadOf", "https://github.com/acme/project-solo")
+	if err := os.WriteFile(filepath.Join(up, project.SettingsFile), []byte("project='solo'\nmembership='github-topic'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, up, "commit", "-qam", "topic")
+	gitIn(t, up, "push", "-q", filepath.Join(dir, "solo.git"), "HEAD:main")
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(`#!/bin/sh
+echo '[[{"id":1,"full_name":"acme/project-solo","topics":[]},{"id":2,"full_name":"other/worker","topics":["project-solo"]}]]'
+`), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	var buf bytes.Buffer
+	if err := run(context.Background(), []string{"project", "add", co, "--db", db, "--yes"}, &buf); err == nil || !strings.Contains(err.Error(), "without --yes") {
+		t.Fatalf("%v %s", err, buf.String())
+	}
+	if reg, err := project.Load(project.StateDir(), "solo"); err != nil || reg.Anchor != "acme/solo" {
+		t.Fatalf("registration replaced: %v %v", reg, err)
+	}
+	stdin = strings.NewReader("y\n")
+	defer func() { stdin = os.Stdin }()
+	out := cli(t, db, "project", "add", co)
+	if !strings.Contains(out, "GitHub topic project-solo") || !strings.Contains(out, "other/worker") || !strings.Contains(out, "execute code") {
+		t.Fatal(out)
+	}
+	if reg, err := project.Load(project.StateDir(), "solo"); err != nil || len(reg.Members) != 1 || reg.Members[0].GitHubID != 2 {
+		t.Fatalf("registration: %v %v", reg, err)
+	}
+}
+
+// project add shows what changed in a topic project's members since you
+// last approved them, before asking again.
+func TestTopicMembershipChanges(t *testing.T) {
+	co, up := cliProject(t)
+	dir := filepath.Dir(up)
+	db := filepath.Join(dir, "my maps", "carto.db") // a store path with a space
+	gitIn(t, co, "remote", "set-url", "origin", "git@github.com:acme/project-solo.git")
+	gitIn(t, dir, "config", "--file", os.Getenv("GIT_CONFIG_GLOBAL"), "--add", "url."+filepath.Join(dir, "solo.git")+".insteadOf", "https://github.com/acme/project-solo")
+	if err := os.WriteFile(filepath.Join(up, project.SettingsFile), []byte("project='solo'\nmembership='github-topic'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, up, "commit", "-qam", "topic")
+	gitIn(t, up, "push", "-q", filepath.Join(dir, "solo.git"), "HEAD:main")
+	repos := filepath.Join(dir, "repos.json")
+	list := func(rows string) {
+		t.Helper()
+		if err := os.WriteFile(repos, []byte(`[[{"id":1,"full_name":"acme/project-solo","topics":[]},`+rows+`]]`), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\ncat '"+repos+"'\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	defer func() { stdin = os.Stdin }()
+
+	list(`{"id":2,"full_name":"other/worker","topics":["project-solo"]},{"id":5,"full_name":"other/gone","topics":["project-solo"]}`)
+	stdin = strings.NewReader("y\n")
+	cli(t, db, "project", "add", co)
+
+	list(`{"id":3,"full_name":"acme/worker","topics":["project-solo"]},{"id":4,"full_name":"other/extra","topics":["project-solo"]}`)
+	stdin = strings.NewReader("n\n")
+	var buf bytes.Buffer
+	if err := run(context.Background(), []string{"project", "add", co, "--db", db}, &buf); err == nil || !strings.Contains(err.Error(), "keeps the members you approved before") {
+		t.Fatalf("declined review: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"other/extra", "+ new (GitHub id 4), its code runs once you approve",
+		"acme/worker", "~ replaces other/worker (GitHub id 2 -> 3, same name, different repository)",
+		"other/gone", "- no longer tagged project-solo, leaves the map",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	if reg, err := project.Load(project.StateDir(), "solo"); err != nil || len(reg.Members) != 2 || reg.Members[0].GitHubID != 5 && reg.Members[1].GitHubID != 5 {
+		t.Fatalf("a declined review changed the approved members: %v %v", reg, err)
+	}
+}
