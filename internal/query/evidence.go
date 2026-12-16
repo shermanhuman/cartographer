@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/shermanhuman/cartographer/internal/output"
@@ -183,7 +184,14 @@ func (e *Evidence) Doc() *output.Doc {
 		d.H("missing helper %s", id)
 	}
 	for _, l := range e.Links {
-		d.L("%s %s  %s", l.Relation, l.ID, strings.TrimSpace(l.Precision+l.Review+" "+l.Provenance+" "+l.URL))
+		location := l.URL
+		if l.Repo == e.Anchor.Repo || location == "" {
+			location = l.File
+			if l.File != "" && l.Line > 0 {
+				location = fmt.Sprintf("%s:%d", l.File, l.Line)
+			}
+		}
+		d.L("%s %s  %s", l.Relation, l.ID, strings.TrimSpace(l.Precision+l.Review+" "+l.Provenance+" "+location))
 	}
 	if e.Omitted > 0 {
 		d.F("%d more links · expand with callers or callees", e.Omitted)

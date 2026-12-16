@@ -33,6 +33,9 @@ func TestEvidenceRequiresExactMap(t *testing.T) {
 		if !strings.Contains(e.Anchor.URL, "/blob/"+rev+"/lib/shop/orders.ex#L") {
 			t.Fatal(e.Anchor)
 		}
+		if strings.Count(e.Doc().Render(0), "/blob/"+rev+"/") != 1 {
+			t.Fatal("repeated local revision in compact response")
+		}
 		has(t, e.Doc().Render(0), "helper "+helper, "citation ann:checkout", "table public.orders", "Source evidence only")
 	}
 	if _, err := q.S.DB.Exec("DELETE FROM files WHERE path = 'test/shop/orders_test.exs'"); err != nil {
