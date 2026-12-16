@@ -324,20 +324,30 @@ func (q *Q) tableRefsOf(ctx context.Context, d *output.Doc, where string, arg st
 	}
 }
 
-func (q *Q) docsAbout(ctx context.Context, d *output.Doc, id string) {
+func (q *Q) docsCiting(ctx context.Context, id string) ([]Entity, error) {
 	rows, err := q.S.DB.QueryContext(ctx, `SELECT DISTINCT r.repo, r.doc_path, r.line, d.title FROM doc_refs r JOIN docs d ON d.snapshot_id = r.snapshot_id AND d.repo = r.repo AND d.path = r.doc_path WHERE r.snapshot_id = ? AND r.entity_id = ? ORDER BY 1, 2, 3`, q.Snapshot, id)
-	if err == nil {
-		var lines []string
-		for rows.Next() {
-			var repo, path, title string
-			var line int
-			rows.Scan(&repo, &path, &line, &title)
-			lines = append(lines, fmt.Sprintf("  DOC %s:%s:%d  %q", repo, path, line, title))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var docs []Entity
+	for rows.Next() {
+		e := Entity{Kind: "doc"}
+		if err := rows.Scan(&e.Repo, &e.File, &e.Line, &e.Label); err != nil {
+			return nil, err
 		}
-		rows.Close()
-		if len(lines) > 0 {
-			d.L("docs mentioning it:")
-			d.Body = append(d.Body, lines...)
+		e.ID = "doc:" + e.Repo + ":" + e.File
+		docs = append(docs, e)
+	}
+	return docs, rows.Err()
+}
+
+func (q *Q) docsAbout(ctx context.Context, d *output.Doc, id string) {
+	docs, _ := q.docsCiting(ctx, id)
+	if len(docs) > 0 {
+		d.L("docs mentioning it:")
+		for _, e := range docs {
+			d.L("  DOC %s:%s:%d  %q", e.Repo, e.File, e.Line, e.Label)
 		}
 	}
 	cites, _ := q.AnnotationsCiting(ctx, id)
