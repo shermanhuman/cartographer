@@ -132,6 +132,8 @@ cartographer evidence https://github.com/shermanhuman/cartographer "$(git rev-pa
   cartographer:cmd/cartographer.TestProjectListStore/1
 ```
 
-The first helper creates a temporary registration. Before #72 the second helper is absent. On a checkout containing #72, `go test ./cmd/cartographer -run '^TestProjectListStore$' -count=1` exercises a named store and the legacy empty value with Go and Git installed. The test cleans up its temporary directory.
+The first helper builds a temporary checkout from a local bare Git repository. To discover it independently, ask for evidence on `cartographer:cmd/cartographer.TestProjectCommands/1` and look for the `cliProject` callee. With Go and Git installed, `go test ./cmd/cartographer -run '^TestProjectCommands$' -count=1` exercises that helper and cleans up the checkout. In the standalone browser, select the same snapshot and inspect the function's source and callees.
+
+Before #72 the second helper is absent. On a checkout containing #72, `go test ./cmd/cartographer -run '^TestProjectListStore$' -count=1` exercises a named store and the legacy empty value with Go and Git installed. The test cleans up its temporary directory.
 
 For a Phoenix app use its mapped repository URL, revision and the full `handle_event/3` ID. For example, `sugarhouse:SugarhouseWeb.WalkthroughLive.handle_event/3` at f1266bf links the final view's accept and reject clicks and the introduction's begin click. Inspect each caller's provenance before selecting an entry point. Use a signed-in test owner and a disposable walkthrough to exercise those actions. A link to the handler alone cannot establish that access works.

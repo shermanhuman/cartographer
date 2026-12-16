@@ -758,4 +758,25 @@ func TestEvidenceAPI(t *testing.T) {
 	if !strings.Contains(body, "orders_test.exs") {
 		t.Fatal(body)
 	}
+	shard := getJSON[obj](t, srv, "/api/entity/"+url.PathEscape(v.Anchor.ID)+"?snapshot="+snap)
+	browser := asObj(asObj(shard["functions"])[v.Anchor.ID])
+	if browser["url"] != v.Anchor.URL {
+		t.Fatalf("browser source %v disagrees with evidence %s", browser["url"], v.Anchor.URL)
+	}
+	callers := list(browser["in"])
+	if len(callers) != 2 {
+		t.Fatal(callers)
+	}
+	for _, edge := range callers {
+		id := asObj(edge)["id"]
+		found := false
+		for _, link := range v.Links {
+			if link.ID == id && (link.Relation == "caller" || link.Relation == "test") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("browser caller %v absent from evidence", id)
+		}
+	}
 }
