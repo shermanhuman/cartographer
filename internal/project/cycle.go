@@ -469,10 +469,16 @@ func (r *Runner) fetchAll(ctx context.Context, reg *Registration, st *State, env
 	}
 	var missing []string
 	for i := range members {
+		prev := members[i].Path // a topic member's approved checkout
 		if strings.EqualFold(members[i].Repo, reg.Anchor) {
 			members[i].Path = anchor.Path
 		} else if members[i].Path = r.locate(ctx, reg, members[i].Repo); members[i].Path == "" {
-			missing = append(missing, members[i].Repo)
+			// A renamed repository's checkout still names the old remote.
+			if prev != "" && isCheckout(prev) {
+				members[i].Path = prev
+			} else {
+				missing = append(missing, members[i].Repo)
+			}
 		}
 	}
 	reg.Members = members

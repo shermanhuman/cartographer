@@ -133,10 +133,18 @@ func DiffMembers(approved, found []Member) MembershipChange {
 		byName[strings.ToLower(RepoName(a.Repo))] = i
 	}
 	used := make([]bool, len(approved))
-	var replacedOld []int
-	for _, f := range found {
+	// Every id match first: a renamed approved repository stays approved
+	// even when a newcomer has taken its old name.
+	byFound := make([]int, len(found))
+	for j, f := range found {
+		byFound[j] = -1
 		if i, ok := byID[f.GitHubID]; ok && f.GitHubID != 0 && !used[i] {
-			used[i] = true
+			used[i], byFound[j] = true, i
+		}
+	}
+	var replacedOld []int
+	for j, f := range found {
+		if i := byFound[j]; i >= 0 {
 			m := approved[i]
 			m.Repo, m.Branch = f.Repo, f.Branch // renamed or transferred: the same repository
 			c.Approved = append(c.Approved, m)

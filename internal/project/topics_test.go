@@ -3,6 +3,7 @@ package project_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -156,6 +157,23 @@ cat "$TOPIC_FIXTURE"
 	cycle()
 	if revs, _ := x.mapped(); len(revs) != 2 {
 		t.Fatal(revs)
+	}
+	// admin is renamed admin-old (same GitHub id) and a new repository takes
+	// the old name: the renamed one stays approved and built, the newcomer waits.
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("config", "--file", x.gitcfg, "--add", "url."+filepath.Join(x.dir, "origins", "admin.git")+".insteadOf", "https://github.com/acme/admin-old")
+	write("repos", strings.TrimSuffix(strings.Replace(bothNine, `{"id":9,"full_name":"acme/admin",`, `{"id":9,"full_name":"acme/admin-old",`, 1), "]")+`,[{"id":10,"full_name":"acme/admin","topics":["project-shop"]}]]`)
+	cycle()
+	if revs, _ := x.mapped(); len(revs) != 2 || revs["admin-old"] == "" || revs["sales"] == "" {
+		t.Fatalf("renamed member not built: %v", revs)
+	}
+	if p := strings.Join(view().Problems(), "\n"); !strings.Contains(p, "awaiting your review, so not mapped: acme/admin (new)") {
+		t.Fatal(p)
 	}
 }
 
