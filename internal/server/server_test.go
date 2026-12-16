@@ -745,3 +745,17 @@ func TestModuleLabel(t *testing.T) {
 		t.Errorf("unnamed module: %q", got)
 	}
 }
+
+func TestEvidenceAPI(t *testing.T) {
+	srv := newServer(t, true)
+	path := "/api/evidence?repo=https://github.com/example/shop-app&revision=" + strings.Repeat("a", 40) + "&id=shop-app:Shop.Orders.total/1"
+	get(t, srv, path+"&snapshot=missing", 404)
+	body, _ := get(t, srv, path+"&snapshot="+snap, 200)
+	var v query.Evidence
+	if err := json.Unmarshal([]byte(body), &v); err != nil || v.Snapshot != snap || v.Version != 1 || v.Status != "ok" || v.Anchor == nil {
+		t.Fatal(body, err)
+	}
+	if !strings.Contains(body, "orders_test.exs") {
+		t.Fatal(body)
+	}
+}

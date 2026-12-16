@@ -30,6 +30,7 @@ func TestCLIEndToEnd(t *testing.T) {
 		t.Fatal(out)
 	}
 	for args, want := range map[string]string{
+		"evidence https://github.com/example/shop-app aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa Shop.Orders.total/1 --format json": `"relation":"test"`,
 		"callers Shop.Orders.total/1 --depth 2": "⇄ cross-repo",
 		"impact public.orders":                  "impact of TBL public.orders",
 		"find billing":                          "MOD shop-app:Shop.Billing",

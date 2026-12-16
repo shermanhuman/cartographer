@@ -44,6 +44,8 @@ Queries (token-budgeted, ranked; --format json prints the rendered lines as
                               (a project name shows its newest main map)
   find <words> [--limit N] [--offset N]
                               search functions, modules, tables, files, docs
+  evidence <repo-url> <revision> <id-or-label> [helper-id ...]
+                              pinned source and test links (--format json gives a versioned object)
   show <ref>                  explain one entity and its neighbours
   callers <ref> [--depth N] [--limit N] [--offset N]
                               who calls it (cross-repo flagged)
@@ -734,6 +736,18 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		}
 		_, err = io.WriteString(w, out)
 		return err
+	case "evidence":
+		if err := need(3, "repo URL, revision and entity ID or label"); err != nil {
+			return err
+		}
+		e, err := q.EvidenceFor(ctx, pos[0], pos[1], pos[2], pos[3:])
+		if err != nil {
+			return err
+		}
+		if c.format == "json" {
+			return json.NewEncoder(w).Encode(e)
+		}
+		return write(w, e.Doc(), c.format, c.budget)
 	case "export":
 		return exportCmd(ctx, w, s, q, &c)
 	}

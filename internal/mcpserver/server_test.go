@@ -155,3 +155,10 @@ func TestImpactPages(t *testing.T) {
 		t.Errorf("offset 3: (%v)\n%s", isErr, out)
 	}
 }
+
+func TestEvidenceTool(t *testing.T) {
+	out, failed := call(t, session(t, true), "map_evidence", map[string]any{"repo": "https://github.com/example/shop-app", "revision": strings.Repeat("a", 40), "id": "shop-app:Shop.Orders.total/1"})
+	if failed || !strings.Contains(out, "orders_test.exs") {
+		t.Fatal(out)
+	}
+}

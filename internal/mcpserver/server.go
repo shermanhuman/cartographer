@@ -41,6 +41,14 @@ type Ref struct {
 	Budget int    `json:"budget,omitempty" jsonschema:"output budget in tokens, default 2000"`
 }
 
+type EvidenceIn struct {
+	Repo     string   `json:"repo" jsonschema:"exact mapped repository URL"`
+	Revision string   `json:"revision" jsonschema:"full mapped revision"`
+	ID       string   `json:"id" jsonschema:"entity ID or exact label"`
+	Helpers  []string `json:"helpers,omitempty" jsonschema:"optional exact helper IDs to check"`
+	Budget   int      `json:"budget,omitempty"`
+}
+
 type Traverse struct {
 	Ref    string `json:"ref" jsonschema:"id, label or search words"`
 	Depth  int    `json:"depth,omitempty" jsonschema:"levels to follow (callers/callees default 1, impact default 3)"`
@@ -96,6 +104,16 @@ func New(o Options) *mcp.Server {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in FindIn) (*mcp.CallToolResult, any, error) {
 			nonNegative(&in.Limit, &in.Offset)
 			return run(ctx, in.Budget, func(q *query.Q) (*output.Doc, error) { return q.Find(ctx, in.Terms, in.Limit, in.Offset) })
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "map_evidence", Description: "Look up code paths, tests and helpers at an exact repository revision in this snapshot. Source evidence only."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in EvidenceIn) (*mcp.CallToolResult, any, error) {
+			return run(ctx, in.Budget, func(q *query.Q) (*output.Doc, error) {
+				e, err := q.EvidenceFor(ctx, in.Repo, in.Revision, in.ID, in.Helpers)
+				if err != nil {
+					return nil, err
+				}
+				return e.Doc(), nil
+			})
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "map_entity", Description: "Explain one function, HTTP route, module, table, context, area or annotation: its one-line summary (a function: its module's; ⚠ when its code changed since it was written), location, top callers/callees (a route: its handler and HTTP callers with provenance), tables, docs, review status."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in Ref) (*mcp.CallToolResult, any, error) {

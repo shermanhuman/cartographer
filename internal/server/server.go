@@ -111,6 +111,10 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/annotations", a.with(func(r *http.Request, q *query.Q) (any, error) { return annotations(r.Context(), q) }))
 	mux.HandleFunc("GET /api/start", a.with(func(r *http.Request, q *query.Q) (any, error) { return start(r.Context(), q) }))
 	mux.HandleFunc("GET /api/status", a.with(a.status))
+	mux.HandleFunc("GET /api/evidence", a.with(func(r *http.Request, q *query.Q) (any, error) {
+		v := r.URL.Query()
+		return q.EvidenceFor(r.Context(), v.Get("repo"), v.Get("revision"), v.Get("id"), v["helper"])
+	}))
 	mux.HandleFunc("GET /api/entity/{id...}", a.with(func(r *http.Request, q *query.Q) (any, error) {
 		v, err := entity(r.Context(), q, r.PathValue("id"))
 		if err == nil {
