@@ -141,7 +141,7 @@ A <ref> is an id, a label like Shop.Orders.create/2, or a unique search term.
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil {
-		if errors.Is(err, errNotMapped) {
+		if errors.Is(err, errNotMapped) || errors.Is(err, errNoEvidence) {
 			os.Exit(1)
 		}
 		fmt.Fprintln(os.Stderr, "cartographer:", err)
@@ -745,9 +745,14 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 			return err
 		}
 		if c.format == "json" {
-			return json.NewEncoder(w).Encode(e)
+			err = json.NewEncoder(w).Encode(e)
+		} else {
+			err = write(w, e.Doc(), c.format, c.budget)
 		}
-		return write(w, e.Doc(), c.format, c.budget)
+		if err == nil && e.Status != "ok" {
+			err = errNoEvidence
+		}
+		return err
 	case "export":
 		return exportCmd(ctx, w, s, q, &c)
 	}
@@ -770,6 +775,10 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 }
 
 var errNotMapped = errors.New("not in a mapped repository")
+
+// errNoEvidence exits 1 after the answer is printed, so a script can't take a
+// refusal for evidence. main prints nothing more: the answer says why.
+var errNoEvidence = errors.New("no evidence at that revision")
 
 // registeredNames lists the registered projects for an error message.
 func registeredNames() string {

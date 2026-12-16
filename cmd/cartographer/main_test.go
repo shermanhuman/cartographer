@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -46,6 +48,31 @@ func TestCLIEndToEnd(t *testing.T) {
 	}
 	if out := cli(t, db, "validate-facts", fixture+"/facts/shop-app.json"); !strings.HasPrefix(out, "ok") {
 		t.Error(out)
+	}
+}
+
+func TestEvidenceRefusalExitsNonZero(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "carto.db")
+	fixture, _ := filepath.Abs("../../testdata/workspace-mini/snapshot")
+	t.Chdir(t.TempDir())
+	cli(t, db, "import", fixture)
+	other := strings.Repeat("a", 39) + "b"
+	for _, format := range []string{"text", "json"} {
+		var out bytes.Buffer
+		err := run(context.Background(), []string{"evidence", "https://github.com/example/shop-app", other, "Shop.Orders.total/1", "--format", format, "--db", db, "--no-pull"}, &out)
+		// The sentinel exits 1 without a stderr line, so the printed answer stays the only output.
+		if !errors.Is(err, errNoEvidence) {
+			t.Fatalf("%s: got %v\n%s", format, err, out.String())
+		}
+		if !strings.Contains(out.String(), "unavailable") {
+			t.Fatalf("%s: %s", format, out.String())
+		}
+		if format == "json" {
+			var v struct{ Status string }
+			if json.Unmarshal(out.Bytes(), &v) != nil || v.Status != "unavailable" {
+				t.Fatalf("json not parseable: %s", out.String())
+			}
+		}
 	}
 }
 
