@@ -363,7 +363,7 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 			fmt.Fprintln(w, "no projects registered")
 		}
 		for _, reg := range regs {
-			fmt.Fprintf(w, "%s (anchor %s)\n", reg.Name, reg.Anchor)
+			fmt.Fprintf(w, "%s (%s)\n", reg.Name, reg.MembershipSource())
 			for _, m := range reg.Members {
 				p := m.Path
 				if p == "" {
@@ -456,7 +456,15 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 			return err
 		}
 		reg := plan.Reg
+		var change *project.MembershipChange // a topic project's members against those approved before
 		if old, err := project.Load(sd, reg.Name); err == nil {
+			if old.Membership != "" && reg.Membership == old.Membership {
+				c := project.DiffMembers(old.Members, reg.Members)
+				change = &c
+			}
+			if old.Membership != "" && reg.Membership == "" && c.yes {
+				return fmt.Errorf("review replacing %s interactively without --yes", old.MembershipSource())
+			}
 			if old.Store != "" && !project.SamePath(old.Store, store.Resolve(reg.Store)) && !c.move {
 				return fmt.Errorf("project %s is registered against store %s, not %s; registering here would move its rebuilds and status to the new store. Pass --move to move it, or, for a separate scratch map, set CARTOGRAPHER_STATE, CARTOGRAPHER_DATA and XDG_CACHE_HOME to scratch directories", reg.Name, old.Store, store.Resolve(reg.Store))
 			}
@@ -467,9 +475,18 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 			if old.Store == "" { // registered before stores were recorded
 				stored = "no store recorded"
 			}
-			fmt.Fprintf(w, "project %s is already registered (anchor %s, %s); registering replaces it\n", reg.Name, old.Anchor, stored)
+			fmt.Fprintf(w, "project %s is already registered (%s, %s); registering replaces it\n", reg.Name, old.MembershipSource(), stored)
 		}
-		fmt.Fprintf(w, "project %s, anchor %s:\n", reg.Name, reg.Anchor)
+		fmt.Fprintf(w, "project %s, %s:\n", reg.Name, reg.MembershipSource())
+		mark := map[string]string{}
+		if change != nil {
+			for _, a := range change.Added {
+				mark[strings.ToLower(a.Repo)] = fmt.Sprintf("+ new (GitHub id %d), its code runs once you approve: ", a.GitHubID)
+			}
+			for _, r := range change.Replaced {
+				mark[strings.ToLower(r.New)] = fmt.Sprintf("~ replaces %s (GitHub id %d -> %d, same name, different repository): ", r.Old, r.From, r.To)
+			}
+		}
 		for _, m := range reg.Members {
 			p := m.Path
 			if p == "" {
@@ -479,22 +496,37 @@ func projectCmd(ctx context.Context, w io.Writer, c *common, pos []string) error
 			if branch == "" {
 				branch = "default branch"
 			}
-			fmt.Fprintf(w, "  %-40s %s (%s)\n", m.Repo, p, branch)
+			fmt.Fprintf(w, "  %-40s %s%s (%s)\n", m.Repo, mark[strings.ToLower(m.Repo)], p, branch)
+		}
+		if change != nil {
+			for _, r := range change.Removed {
+				fmt.Fprintf(w, "  %-40s - no longer tagged project-%s, leaves the map\n", r, reg.Name)
+			}
 		}
 		for _, cmd := range plan.Missing {
 			fmt.Fprintf(w, "  missing; builds fail until it is cloned: %s\n", cmd)
 		}
-		fmt.Fprintf(w, `Registering trusts these repos' fetched default branches: rebuilds run code from them
+		if reg.Membership != "" {
+			fmt.Fprintln(w, "Rebuilds can execute code from the listed repositories. Review new topic members with project add before they can run.")
+			if c.yes {
+				return errors.New("review the topic members and register interactively without --yes")
+			}
+		} else {
+			fmt.Fprintf(w, `Registering trusts these repos' fetched default branches: rebuilds run code from them
 (the schema step, rust-analyzer's build scripts and proc macros, and the commands their
 .cartographer/repo.toml declares), and a repo added to %s's member list later runs
 without another prompt. Nothing is written into the checkouts but refs/cartographer/*.
 `, reg.Anchor)
+		}
 		if !c.yes {
 			fmt.Fprintf(w, "Register project %s? [y/N] ", reg.Name)
 			line, rerr := bufio.NewReader(stdin).ReadString('\n')
 			if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-				if rerr != nil && line == "" {
+				if rerr != nil && line == "" && reg.Membership == "" {
 					return errors.New("not registered: no answer on stdin (pass --yes to register without asking)")
+				}
+				if change != nil {
+					return fmt.Errorf("nothing changed: project %s keeps the members you approved before", reg.Name)
 				}
 				return errors.New("not registered")
 			}

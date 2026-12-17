@@ -1,6 +1,6 @@
 ---
 name: cartographer-setup
-description: Set up cartographer for a project - .cartographer/repo.toml in each mapped repository, the anchor's member list, project add, local rebuilds from fetched main, annotations; the older workspace repo and CI publishing.
+description: Set up cartographer for a project - .cartographer/repo.toml in each mapped repository, GitHub topics or an anchor's member list, project add, local rebuilds from fetched main, annotations; the older workspace repo and CI publishing.
 disable-model-invocation: true
 ---
 
@@ -9,6 +9,15 @@ disable-model-invocation: true
 A project is the repositories one map covers. Each machine builds the map
 locally from every member's default branch; only hand-written settings and
 annotations are committed, in a `.cartographer/` folder in each member.
+
+For a project repository named `project-<name>`, offer GitHub topic
+discovery. Its default branch's `.cartographer/repo.toml` contains only
+`project = "<name>"` and `membership = "github-topic"` on separate lines.
+Check that `gh` sees the project and its tagged members. Keep each member's
+own project name, extractors and settings. Skip the anchor list in step 2.
+In step 5, have the owner run `cartographer project add <project folder>`
+interactively, including after new members join. Never pass `--yes` for
+topic discovery. Registration trusts code from the displayed members.
 
 1. **Install:** `mise use -g github:shermanhuman/cartographer`. Building
    needs mise; reading a map needs only the binary. The `go`, `rust` and

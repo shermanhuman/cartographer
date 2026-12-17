@@ -89,15 +89,26 @@ func (r *Runner) Plan(ctx context.Context, arg string) (*AddPlan, error) {
 	}
 	list := as.MemberList(anchor)
 	inList := false
+	if as.Membership == topicMembership {
+		if anchor != slug {
+			return nil, &Advised{slug + " is a member of topic project " + as.Project + "; review its members from the project repository", reviewCommand(adir, r.DB)}
+		}
+		list, err = topicMembers(fctx, as.Project, anchor)
+		if err != nil {
+			return nil, err
+		}
+		l.Roots = append([]string{entry}, r.Roots...)
+		inList = true // The project repository holds configuration only.
+	}
 	for _, m := range list {
 		inList = inList || strings.EqualFold(m.Repo, slug)
 	}
 	if !inList {
 		return nil, fmt.Errorf("%s isn't in %s's member list (members in its %s)", slug, anchor, SettingsFile)
 	}
-	plan := &AddPlan{Reg: &Registration{Name: as.Project, Anchor: anchor, Entry: entry, Store: r.DB}}
+	plan := &AddPlan{Reg: &Registration{Name: as.Project, Membership: as.Membership, Anchor: anchor, Entry: entry, Store: r.DB}}
 	for _, spec := range list {
-		m := Member{Repo: spec.Repo, Branch: spec.Branch}
+		m := Member{Repo: spec.Repo, Branch: spec.Branch, GitHubID: spec.githubID}
 		switch {
 		case strings.EqualFold(spec.Repo, anchor):
 			m.Repo, m.Path = anchor, adir
@@ -105,7 +116,7 @@ func (r *Runner) Plan(ctx context.Context, arg string) (*AddPlan, error) {
 			m.Path = entry
 		default:
 			if m.Path = l.Find(ctx, spec.Repo); m.Path == "" {
-				plan.Missing = append(plan.Missing, CloneCommand(spec.Repo, r.Roots))
+				plan.Missing = append(plan.Missing, CloneCommand(spec.Repo, l.Roots))
 			}
 		}
 		plan.Reg.Members = append(plan.Reg.Members, m)

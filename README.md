@@ -54,9 +54,44 @@ codex plugin marketplace add shermanhuman/cartographer  # Codex
 
 A project is a set of repositories mapped together. Each mapped repository
 carries its own settings in a committed `.cartographer/` folder, and one
-repository, the anchor, lists the members. The map itself is never
+repository lists the members by default. The map itself is never
 committed or published: every machine builds it locally from each member's
 default branch and keeps it in its own SQLite store.
+
+### Discover members by GitHub topic
+
+For an opt-in project repository named `project-shop`, commit just these
+two keys in its default branch's `.cartographer/repo.toml`.
+
+```toml
+project = "shop"
+membership = "github-topic"
+```
+
+Tag each member `project-shop` on GitHub. Each still needs its own
+`.cartographer/repo.toml` with a project name and extraction settings.
+Existing anchor links and lists can remain during migration. They have
+no effect on this map, which uses default branches and default grouping.
+
+Run `cartographer project add ~/projects/shop` from an authenticated
+GitHub CLI environment. Review the displayed repositories before
+confirming. Cartographer finds nested checkouts and prints clone commands
+for missing ones. The project repository itself holds configuration only.
+`project list` and `map_status` identify the registered source.
+
+Each refresh reads the repositories accessible to the active GitHub
+account through `gh api user/repos` and builds only the repositories you
+approved, by GitHub id. Untagged members leave the next map, and status
+names them. A newly tagged repository, or a different repository under an
+approved one's name, waits: status lists it as awaiting your review, the
+rest of the map keeps refreshing, and its code runs only after another
+interactive `project add`, which marks each change `+` new, `~` replaced
+or `-` removed before asking. An empty list, ambiguous names, failed
+discovery or no approved member left keeps the last good map in place.
+Topic registration does not support `--yes` or building from the project
+folder with `--head`.
+
+### List members in an anchor repository
 
 ```text
 my-app/.cartographer/repo.toml        my-worker/.cartographer/repo.toml

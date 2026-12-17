@@ -32,6 +32,12 @@ type State struct {
 	ImportedAt time.Time `json:"imported_at,omitzero"`
 	// Failed is the last failure since the last import (nil none).
 	Failed *Failure `json:"failed,omitempty"`
+	// Topic projects only. Awaiting is what the last discovery found that
+	// project add hasn't approved (nil none); Left and LeftAt are the
+	// members the last discovery that removed any no longer found tagged.
+	Awaiting *MembershipChange `json:"awaiting,omitempty"`
+	Left     []string          `json:"left,omitempty"`
+	LeftAt   time.Time         `json:"left_at,omitzero"`
 }
 
 // FetchResult is one repo's fetch outcome.
