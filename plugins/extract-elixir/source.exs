@@ -758,7 +758,7 @@ defmodule Cartographer.ElixirSource do
 
     acc = if is_call, do: call(acc, env, nil, fun, arity, meta, "local_or_import", args), else: acc
 
-    acc = plugged(acc, env, fun, args, meta)
+    acc = acc |> plugged(env, fun, args, meta) |> viewed(env, fun, args)
     {_, acc} = if is_call, do: walk_args(args, env, acc, nil, fun), else: walk(args, env, acc)
     {env, acc}
   end
@@ -1672,6 +1672,22 @@ defmodule Cartographer.ElixirSource do
   defp plugged(acc, %{caller: nil} = env, :plug, [{:when, _, [name | _]} | _], meta), do: plugged(acc, env, :plug, [name], meta)
   defp plugged(acc, %{caller: nil} = env, :plug, [name | _], meta) when ident?(name), do: call(acc, env, nil, name, 2, meta, "local_or_import")
   defp plugged(acc, _, _, _, _), do: acc
+
+  # `render(conn, :show)` in ShopWeb.PageController calls show/1 of its view,
+  # ShopWeb.PageHTML or PageJSON; "show.html" is the older form.
+  defp viewed(acc, %{module: m} = env, :render, [_conn, template | _]) when is_binary(m) and (ident?(template) or is_binary(template)) do
+    case String.split(m, ~r/Controller$/) do
+      [base, ""] ->
+        name = if is_binary(template), do: Path.rootname(template), else: str(template)
+        views = for v <- ["HTML", "JSON"], do: %{module: base <> v, name: name, min: 0, from: from(env), file: env.file}
+        %{acc | mfas: views ++ acc.mfas}
+
+      _ ->
+        acc
+    end
+  end
+
+  defp viewed(acc, _, _, _), do: acc
 
   # `Mod, :fun` side by side, in a tuple or in a call's arguments: something
   # may call Mod.fun with the arguments listed after it, and its own.

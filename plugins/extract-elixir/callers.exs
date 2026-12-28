@@ -58,9 +58,12 @@ defmodule Cartographer.ElixirCallers do
       for({to, file} <- given.called, not test?.(file), id = id(to, exact), into: MapSet.new(), do: id)
       |> MapSet.union(for c <- known, c.from != c.to, not test?.(c.file), into: MapSet.new(), do: c.to)
 
+    # A LiveView's hooks and plugs get the module the router names.
+    handed = for r <- parsed.routed, into: values, do: r.module
+
     uncalled =
       for f <- functions,
-          f.kind in @public and MapSet.member?(values, module(f)),
+          f.kind in @public and MapSet.member?(handed, module(f)),
           not MapSet.member?(live, f.id) and not test?.(f.file),
           do: f
 

@@ -1850,10 +1850,19 @@ defmodule Cartographer.ElixirExtractTest do
         defmodule ShopWeb.CartLive do
           def mount(_, _, s), do: {:ok, s}
           def total(s), do: s
+          def title, do: "Cart"
+        end
+        defmodule ShopWeb.Hook do
+          def on_mount(_, _, _, socket), do: {:cont, socket.view.title()}
         end
         defmodule ShopWeb.ItemController do
-          def index(conn, _), do: conn
-          def other(conn, _), do: conn
+          def index(conn, _), do: conn |> put_status(200) |> render(:list, items: [])
+          def other(conn, _), do: render(conn, "old.html")
+        end
+        defmodule ShopWeb.ItemHTML do
+          def list(assigns), do: assigns
+          def old(assigns), do: assigns
+          def spare(assigns), do: assigns
         end
         defmodule Shop.Jobs do
           def tick(a, extra), do: {a, extra}
@@ -1878,10 +1887,14 @@ defmodule Cartographer.ElixirExtractTest do
       assert {"mfa", "Shop.Jobs.go/1"} in callers(doc, "Shop.Jobs.tick/2")
       assert {"mfa", "Shop.Jobs.go/1"} in callers(doc, "Shop.Jobs.later/1")
 
+      # The router hands a LiveView to its hooks; a controller renders its view.
+      assert callers(doc, "ShopWeb.CartLive.title/0") == [{"possible", "ShopWeb.Hook.on_mount/4"}]
+      assert callers(doc, "ShopWeb.ItemHTML.list/1") == [{"mfa", "ShopWeb.ItemController.index/2"}]
+      assert callers(doc, "ShopWeb.ItemHTML.old/1") == [{"mfa", "ShopWeb.ItemController.other/2"}]
       assert callers(doc, "Shop.Kit.view/0") == [{"mfa", "Shop.Page.(top)/0"}]
       assert callers(doc, "Shop.Kit.html/0") == []
 
-      for id <- ~w(ShopWeb.CartLive.total/1 ShopWeb.ItemController.other/2 Shop.Jobs.spare/1),
+      for id <- ~w(ShopWeb.CartLive.total/1 ShopWeb.ItemController.other/2 ShopWeb.ItemHTML.spare/1 Shop.Jobs.spare/1),
           do: assert(callers(doc, id) == [], id)
 
       # The tuple lists an argument, so it can't mean tick/0 for certain.
@@ -1944,5 +1957,4 @@ defmodule Cartographer.ElixirExtractTest do
              ]
     end
   end
-
 end
