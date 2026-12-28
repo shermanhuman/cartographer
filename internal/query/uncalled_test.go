@@ -85,9 +85,11 @@ main.go main init function
 main.go main dead function
 main.go main Server.Handle method
 main.go main handled function
+main.go main Handled function
 main.go lib Captured function
 x_test.go main TestX function`, `
 main.Server.Handle call main.handled
+main.Server.Handle call main.Handled
 main.main capture lib.Captured`),
 	}
 	s, err := store.Open(":memory:")
@@ -116,7 +118,7 @@ func TestUncalledGroups(t *testing.T) {
 check first: Shop.Cart.check
 only tests: Shop.Cart.tested
 only unused code: Shop.Cart.island Shop.Cart.loop_a Shop.Cart.loop_b`, 3},
-		{UncalledOptions{Kinds: []string{"same-module", "same-context"}}, `only its own module: main.handled Shop.Cart.checked_helper Shop.Cart.own Shop.Cart.toplevel
+		{UncalledOptions{Kinds: []string{"same-module", "same-context"}}, `only its own module: main.Handled Shop.Cart.checked_helper Shop.Cart.own Shop.Cart.toplevel
 only its own context: Shop.Cart.Item.nearby`, 5},
 		{UncalledOptions{Repo: "api"}, "nobody calls it: main.dead", 1},
 		{UncalledOptions{Context: "Shop.Pay"}, "", 0},

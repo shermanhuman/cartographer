@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"fmt"
+	"go/token"
 	"slices"
 	"strings"
 
@@ -41,6 +42,7 @@ type judged struct {
 	Entity
 	module, moduleName, context string
 	public, test                bool // public: listed when nothing calls it
+	unexported                  bool // Go: already as private as it can be
 	root                        bool // reached without a call in the code
 }
 
@@ -94,7 +96,7 @@ func (q *Q) Uncalled(ctx context.Context, o UncalledOptions) (*output.Doc, int, 
 
 	groups := map[string][]*judged{}
 	for _, f := range fns {
-		if g := group(by[f.ID], reached[f.ID]); f.public && g != "" && o.match(f) {
+		if g := group(by[f.ID], reached[f.ID]); f.public && g != "" && !(f.unexported && (g == groupSameModule || g == groupSameContext)) && o.match(f) {
 			groups[g] = append(groups[g], f)
 		}
 	}
@@ -157,6 +159,7 @@ func (q *Q) judgedFunctions(ctx context.Context, o UncalledOptions) ([]*judged, 
 			f.public = app && !private && kind != "top"
 		case "go":
 			f.public = app && kind == "function" && name != "main" && name != "init"
+			f.unexported = !token.IsExported(name)
 		}
 		f.root = !f.public && !private
 		// Go's methods may be there for an interface; other languages have no
