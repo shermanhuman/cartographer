@@ -125,8 +125,13 @@ func TestManagedPostgresExtensions(t *testing.T) {
 func pgWorld(t *testing.T, prepareTail string) (*h, string) {
 	miseBin, _ := realPostgres(t)
 	x := newH(t)
-	t.Setenv("TMPDIR", filepath.Join(x.dir, "tmp"))
-	os.MkdirAll(os.Getenv("TMPDIR"), 0o755)
+	// Short, unlike t.TempDir(): a socket's path has a length limit.
+	tmp, err := os.MkdirTemp("", "pg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(tmp) })
+	t.Setenv("TMPDIR", tmp)
 	fake, _ := os.ReadFile(filepath.Join(x.dir, "mise"))
 	pass := "#!/bin/sh\ncase \"$*\" in *postgres@*) [ \"$1\" != env ] && exec '" + miseBin + "' \"$@\" ;; esac\n"
 	os.WriteFile(filepath.Join(x.dir, "mise"), []byte(pass+strings.TrimPrefix(string(fake), "#!/bin/sh\n")), 0o755)
