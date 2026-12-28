@@ -235,7 +235,7 @@ Elixir functions and the Go functions that have no real caller, by group:
 | `dead` | nobody calls it |
 | `check` | no code but tests calls it by name, but its module is passed around and its name is written down where a call at runtime could use it: the row says where, and whether tests call it. Read that line first |
 | `test-only` | only tests call it |
-| `island` | only unused code calls it |
+| `island` | only unused code, or code only tests call, calls it |
 | `same-module` | only its own module (a Go package) calls it: it could be private |
 | `same-context` | only its own context calls it |
 
@@ -246,7 +246,8 @@ not judged. `--max N` exits 1 when the groups `--kind` names (`dead` without
 it) hold more than N functions, for a check that keeps the number down.
 
 A function that only a person or a release script calls is `dead` until
-`.cartographer/repo.toml` names it:
+`.cartographer/repo.toml` names it. Name those first: what they call comes
+off the list too.
 
 ```toml
 entrypoints = ["Shop.Release.rollback/2", "Shop.Release.migrate", "Shop.Console.*"]

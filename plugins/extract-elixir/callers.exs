@@ -13,6 +13,7 @@ defmodule Cartographer.ElixirCallers do
     "Phoenix.LiveView" =>
       ~w(mount/3 handle_params/3 render/1 handle_event/3 handle_info/2 handle_call/3 handle_cast/2 handle_async/3 terminate/2),
     "Phoenix.LiveComponent" => ~w(mount/1 update/2 update_many/1 render/1 handle_event/3 handle_async/3),
+    "Phoenix.Channel" => ~w(join/3 handle_in/3 handle_out/3 handle_info/2 handle_call/3 handle_cast/2 terminate/2),
     "Oban.Worker" => ~w(perform/1 new/2 backoff/1 timeout/1),
     "Ecto.Migration" => ~w(up/0 down/0 change/0)
   }
@@ -133,13 +134,12 @@ defmodule Cartographer.ElixirCallers do
   defp used(%{use: module}), do: module
 
   defp runtime(name) do
-    module = String.to_existing_atom(if String.starts_with?(name, ":"), do: tl_colon(name), else: "Elixir." <> name)
+    # One atom per behaviour a project names: Mix.Task has none until loaded.
+    module = String.to_atom(if String.starts_with?(name, ":"), do: tl_colon(name), else: "Elixir." <> name)
 
     if Code.ensure_loaded?(module) and function_exported?(module, :behaviour_info, 1),
       do: for({n, a} <- module.behaviour_info(:callbacks), do: "#{n}/#{a}"),
       else: []
-  rescue
-    ArgumentError -> []
   end
 
   defp tl_colon(":" <> name), do: name
@@ -153,14 +153,10 @@ defmodule Cartographer.ElixirCallers do
     wanted = MapSet.new(uncalled, & &1.name)
 
     named =
-      for n <- parsed.names, MapSet.member?(wanted, n.name), not test?.(n.file), reduce: %{} do
-        acc -> Map.put(acc, n.name, {n.from, n.file, n.name})
-      end
-
-    named =
-      for n <- parsed.names, MapSet.member?(wanted, n.name), reduce: named do
-        acc -> Map.put_new(acc, n.name, {n.from, n.file, n.name})
-      end
+      for(n <- parsed.names, MapSet.member?(wanted, n.name), do: {n.from, n.file, n.name})
+      |> Enum.uniq()
+      |> Enum.sort_by(fn {_, file, _} -> test?.(file) end)
+      |> Enum.group_by(&elem(&1, 2))
 
     dynamic =
       for c <- parsed.calls ++ parsed.outside, c.kind == "dynamic", MapSet.member?(wanted, c.name), into: %{} do
@@ -168,7 +164,9 @@ defmodule Cartographer.ElixirCallers do
       end
 
     for f <- uncalled,
-        {from, file, line} <- [Enum.find_value(f.min_arity..f.arity, &dynamic[{f.name, &1}]) || named[f.name]],
+        # A function that writes its own name doesn't call itself by that.
+        others = Enum.reject(Map.get(named, f.name, []), &(elem(&1, 0) == f.id)),
+        {from, file, line} <- [Enum.find_value(f.min_arity..f.arity, &dynamic[{f.name, &1}]) || List.first(others)],
         do: call(from, f, "possible", "candidate", file, line)
   end
 

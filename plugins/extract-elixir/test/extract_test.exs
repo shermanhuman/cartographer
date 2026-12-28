@@ -1734,6 +1734,7 @@ defmodule Cartographer.ElixirExtractTest do
         "board/lib/app.ex" => """
         defmodule App do
           @limit App.Limits.max()
+          @pad App.Limits.pad()
           @doc "At most \#{App.Limits.shown()}."
           @spec typed(integer) :: App.Limits.unused()
           defmacro watch(name) do
@@ -1741,40 +1742,58 @@ defmodule Cartographer.ElixirExtractTest do
               App.Log.write(unquote(App.Names.clean(name)))
             end
           end
-          def limit, do: @limit
+          def limit, do: {@limit, @pad}
+          def plan, do: {App.Tested, [:go, :stop]}
           def typed(x), do: x
         end
         defmodule App.Limits do
           def max, do: 1
+          def umbrella, do: 1
           def shown, do: 1
+          def pad(n \\\\ 1), do: n
           def unused, do: 2
         end
         defmodule App.Log, do: def write(x), do: x
         defmodule App.Names, do: def clean(x), do: x
-        defmodule App.Tested, do: def go, do: 1
+        defmodule App.Tested do
+          def go, do: 1
+          def stop, do: 1
+          def noted, do: 1
+        end
         defmodule App.Hook, do: def attach(_), do: 1
         defmodule App.Backfill do
           def run, do: 1
           def all, do: 1
+          def seed, do: 1
         end
         """,
         "board/test/app_test.exs" =>
-          "defmodule AppTest do\n  use ExUnit.Case\n  test \"goes\", do: assert(App.Tested.go() == 1)\nend\n",
+          "defmodule AppTest do\n  use ExUnit.Case\n  test \"goes\", do: assert(App.Tested.go() == 1)\n  def stop, do: App.Tested.stop()\n  def note, do: [:noted, :note, :stop, __MODULE__]\nend\n",
         "board/config/config.exs" => "import Config\nconfig :app, hook: &App.Hook.attach/1\n",
         "board/scripts/backfill.exs" => "App.Backfill.run()\n",
-        "scripts/all.exs" => "App.Backfill.all()\n"
+        "board/priv/repo/seeds.exs" => "App.Backfill.seed()\n",
+        "scripts/all.exs" => "App.Backfill.all()\n",
+        "config/config.exs" => "import Config\nconfig :app, limit: App.Limits.umbrella()\n"
       }
 
       doc = project(files, source_roots: ["board/lib"])
 
       assert callers(doc, "App.Limits.max/0") == [{"remote", "App.(top)/0"}]
+      assert callers(doc, "App.Limits.umbrella/0") == [{"remote", "config/config.exs.(top)/0"}]
       assert callers(doc, "App.Limits.shown/0") == [{"remote", "App.(top)/0"}]
+      assert callers(doc, "App.Limits.pad/1") == [{"remote", "App.(top)/0"}]
       assert callers(doc, "App.Log.write/1") == [{"quoted", "App.watch/1"}]
+      assert [%{precision: "heuristic"}] = for(c <- doc.calls, c.kind == "quoted", do: c)
       assert [%{kind: "remote"}] = from(doc, "App.watch/1", "clean")
-      assert callers(doc, "App.Tested.go/0") == [{"remote", "AppTest.(top)/0"}]
+      # A test's call doesn't rule out a possible one; a name only a test writes counts too.
+      assert callers(doc, "App.Tested.go/0") == [{"possible", "App.plan/0"}, {"remote", "AppTest.(top)/0"}]
+      assert callers(doc, "App.Tested.stop/0") == [{"possible", "App.plan/0"}]
+      assert callers(doc, "App.Tested.noted/0") == [{"possible", "AppTest.note/0"}]
+      assert callers(doc, "AppTest.note/0") == []
       assert callers(doc, "App.Hook.attach/1") == [{"capture", "board/config/config.exs.(top)/0"}]
       assert callers(doc, "App.Backfill.run/0") == [{"remote", "board/scripts/backfill.exs.(top)/0"}]
       assert callers(doc, "App.Backfill.all/0") == [{"remote", "scripts/all.exs.(top)/0"}]
+      assert callers(doc, "App.Backfill.seed/0") == [{"remote", "board/priv/repo/seeds.exs.(top)/0"}]
       # A type isn't a call.
       assert callers(doc, "App.Limits.unused/0") == []
       assert callers(doc, "App.typed/1") == []
@@ -1784,7 +1803,9 @@ defmodule Cartographer.ElixirExtractTest do
                "board/test/app_test.exs" => "test",
                "board/config/config.exs" => "config",
                "board/scripts/backfill.exs" => "script",
-               "scripts/all.exs" => "script"
+               "board/priv/repo/seeds.exs" => "script",
+               "scripts/all.exs" => "script",
+               "config/config.exs" => "config"
              }
 
       # Settings that already name the test folder read it once.
@@ -1796,11 +1817,60 @@ defmodule Cartographer.ElixirExtractTest do
         extract("""
         defmodule App.Rule do
           @callback check(term, keyword) :: boolean
+          @callback pick(a) :: a when a: term
+          @callback fill(term) :: term
+          @macrocallback expand(term) :: Macro.t()
         end
         defmodule App.Even do
           @behaviour App.Rule
           def check(n, _opts), do: rem(n, 2) == 0
+          def pick(a), do: a
+          def fill(a, b \\\\ 1), do: {a, b}
+          defmacro expand(x), do: x
           def helper(n), do: n
+        end
+        defmodule App.Auth do
+          @behaviour Plug
+          def call(conn, _), do: conn
+        end
+        defmodule App.Live do
+          use AppWeb, :live_view
+          def mount(_, _, s), do: {:ok, s}
+        end
+        defmodule App.Part do
+          use AppWeb, :live_component
+          def update(_, s), do: {:ok, s}
+        end
+        defmodule App.Job do
+          use Oban.Worker
+          def perform(_), do: :ok
+        end
+        defmodule App.AddItems do
+          use Ecto.Migration
+          def change, do: nil
+        end
+        defmodule Mix.Tasks.App.Sync do
+          use Mix.Task
+          def run(_), do: :ok
+        end
+        defmodule App.Broken do
+          defexception [:why]
+          def message(e), do: e.why
+        end
+        defmodule App.Room do
+          use AppWeb, :channel
+          @behaviour Phoenix.Channel
+          def join(_, _, s), do: {:ok, s}
+        end
+        defmodule App.State do
+          @behaviour :gen_statem
+          def callback_mode, do: :state_functions
+        end
+        defmodule App.Given do
+          def on_mount(_, _, _, s), do: {:cont, s}
+          def init(o), do: o
+          def call(c, _), do: c
+          def render(_, _), do: ""
         end
         defmodule App.Counter do
           use GenServer
@@ -1813,11 +1883,15 @@ defmodule Cartographer.ElixirExtractTest do
           @doc "marked"
           def one(x), do: x
           def two(x), do: x
+          @impl false
+          def three(x), do: x
+          def __info(x), do: x
         end
         defmodule App.Money do
           defstruct [:n]
           defimpl String.Chars do
             def to_string(m), do: m.n
+            def again(m), do: m.n
           end
         end
         defmodule App.Worker do
@@ -1828,17 +1902,21 @@ defmodule Cartographer.ElixirExtractTest do
           def start_link(_), do: :ok
         end
         defmodule App.Sup do
-          def children, do: [App.Counter, {App.Worker, []}]
+          def children, do: [App.Counter, {App.Worker, []}, App.Given]
         end
         """)
 
       called = fn id -> Enum.any?(callers(doc, id), &(elem(&1, 0) == "callback")) end
 
       for id <- ~w(App.Even.check/2 App.Counter.init/1 App.Counter.handle_info/2 App.Marked.one/1
-                   String.Chars.App.Money.to_string/1 App.Worker.start_link/1 App.Worker.child_spec/1),
+                   String.Chars.App.Money.to_string/1 App.Worker.start_link/1 App.Worker.child_spec/1
+                   App.Even.pick/1 App.Even.fill/2 App.Even.expand/1 App.Auth.call/2 App.Live.mount/3 App.Part.update/2
+                   App.Job.perform/1 App.AddItems.change/0 App.State.callback_mode/0 Mix.Tasks.App.Sync.run/1 App.Broken.message/1 App.Room.join/3 App.Marked.__info/1
+                   App.Given.on_mount/4 App.Given.init/1 App.Given.call/2 App.Given.render/2
+                   String.Chars.App.Money.again/1),
           do: assert(called.(id), id)
 
-      for id <- ~w(App.Even.helper/1 App.Counter.reset/1 App.Marked.two/1 App.Alone.start_link/1),
+      for id <- ~w(App.Even.helper/1 App.Counter.reset/1 App.Marked.two/1 App.Marked.three/1 App.Alone.start_link/1),
           do: assert(callers(doc, id) == [], id)
     end
 
@@ -1853,18 +1931,31 @@ defmodule Cartographer.ElixirExtractTest do
           scope "/", ShopWeb do
             live "/cart", CartLive
             resources "/items", ItemController
+            forward "/api", Api
           end
           def locale(conn, _), do: conn
         end
         defmodule ShopWeb.CartLive do
           def mount(_, _, s), do: {:ok, s}
+          def handle_params(_, _, s), do: {:noreply, s}
+          def render(a), do: a
           def total(s), do: s
           def title, do: "Cart"
         end
         defmodule ShopWeb.Hook do
           def on_mount(_, _, _, socket), do: {:cont, socket.view.title()}
         end
+        defmodule ShopWeb.Api do
+          def init(o), do: o
+          def call(conn, _), do: conn
+        end
+        defmodule ShopWeb.ItemJSON do
+          def list(a), do: a
+        end
         defmodule ShopWeb.ItemController do
+          plug :guard when action in [:index]
+          def guard(conn, _), do: conn
+          #{for a <- ~w(show new create edit update delete), do: "def #{a}(conn, _), do: conn\n  "}
           def index(conn, _), do: conn |> put_status(200) |> render(:list, items: [])
           def other(conn, _), do: render(conn, "old.html")
         end
@@ -1878,6 +1969,10 @@ defmodule Cartographer.ElixirExtractTest do
           def tick(), do: 1
           def later(x), do: x
           def spare(x), do: x
+          def pair, do: 1
+          def dyn, do: 1
+          def pairs(args), do: {{Shop.Jobs, :pair}, apply(Shop.Jobs, :dyn, args), [:again]}
+          def again(x), do: Task.async(__MODULE__, :again, [x])
           def go(pid), do: {:timer.send_after(1, pid, {Shop.Jobs, :tick, [1]}), Task.async(__MODULE__, :later, [pid])}
         end
         defmodule Shop.Kit do
@@ -1892,6 +1987,16 @@ defmodule Cartographer.ElixirExtractTest do
 
       assert callers(doc, "ShopWeb.CartLive.mount/3") == [{"route", "ShopWeb.Router.(top)/0"}]
       assert callers(doc, "ShopWeb.ItemController.index/2") == [{"route", "ShopWeb.Router.(top)/0"}]
+      for id <- ~w(CartLive.handle_params/3 CartLive.render/1 Api.init/1 Api.call/2 ItemController.show/2 ItemController.new/2
+                   ItemController.create/2 ItemController.edit/2 ItemController.update/2 ItemController.delete/2),
+          do: assert(callers(doc, "ShopWeb." <> id) == [{"route", "ShopWeb.Router.(top)/0"}], id)
+
+      assert callers(doc, "ShopWeb.ItemController.guard/2") == [{"local", "ShopWeb.ItemController.(top)/0"}]
+      assert callers(doc, "ShopWeb.ItemJSON.list/1") == [{"mfa", "ShopWeb.ItemController.index/2"}]
+      assert callers(doc, "Shop.Jobs.pair/0") == [{"mfa", "Shop.Jobs.pairs/1"}]
+      assert callers(doc, "Shop.Jobs.dyn/0") == [{"mfa", "Shop.Jobs.pairs/1"}]
+      # Naming itself doesn't keep a function in use.
+      assert {"possible", "Shop.Jobs.pairs/1"} in callers(doc, "Shop.Jobs.again/1")
       assert callers(doc, "ShopWeb.Router.locale/2") == [{"local", "ShopWeb.Router.(top)/0"}]
       assert {"mfa", "Shop.Jobs.go/1"} in callers(doc, "Shop.Jobs.tick/2")
       assert {"mfa", "Shop.Jobs.go/1"} in callers(doc, "Shop.Jobs.later/1")
@@ -1917,15 +2022,20 @@ defmodule Cartographer.ElixirExtractTest do
 
       doc =
         extract(
-          module.("App.Handed", ["words", "count(x)", "spare", "used"]) <>
-            module.("App.Kept", ["words"]) <>
+          module.("App.Handed", ["words", "count(x)", "spare", "used", "listed", "wide(x, y \\\\ 1)"]) <>
+            module.("App.Kept", ["words", "used"]) <>
             """
+            defmodule App.Table do
+              for mod <- [App.Handed], do: mod.listed()
+              defdelegate used, to: App.Kept
+              def kept, do: {%App.Kept{}, App.Kept.used()}
+            end
             defmodule App.Runner do
               def run(mod \\\\ App.Handed, n) do
                 spare = n
                 App.Handed.used()
                 {spare,
-                 apply(mod, :words, []), mod.count(n), :used}
+                 apply(mod, :words, []), mod.count(n), mod.wide(n), :used}
               end
             end
             """
@@ -1935,7 +2045,12 @@ defmodule Cartographer.ElixirExtractTest do
 
       # Not App.Kept.words/0 (never handed around), not spare/0 (only a
       # variable has its name), not used/0 (it has a caller).
-      assert Enum.sort(possible) == [{"App.Handed.count/1", 15, "candidate"}, {"App.Handed.words/0", 15, "candidate"}]
+      assert Enum.sort(possible) == [
+               {"App.Handed.count/1", 23, "candidate"},
+               {"App.Handed.listed/0", 14, "candidate"},
+               {"App.Handed.wide/2", 23, "candidate"},
+               {"App.Handed.words/0", 23, "candidate"}
+             ]
     end
 
     test "entrypoints name functions called from outside the code" do
@@ -1946,19 +2061,24 @@ defmodule Cartographer.ElixirExtractTest do
             defmodule App.Release do
               def migrate, do: 1
               def rollback(repo, version \\\\ 0), do: {repo, version}
+              defp hidden, do: 1
             end
             defmodule App.Release.Extra do
               def migrate, do: 1
               def metrics, do: 1
               def spare, do: 1
+              def undo(repo, version \\\\ 0), do: {repo, version}
+              def tidy_all, do: 1
             end
-            """
+            """,
+            "test/release_test.exs" => "App.Release.Extra.spare()\n"
           },
-          entrypoints: ["App.Release.*", "App.Release.Extra.metrics/0", "App.Release.gone", "App.Release.migrate/3"]
+          entrypoints: ["App.Release.*", "App.Release.Extra.metrics/0", "App.Release.Extra.migrate", "App.Release.Extra.undo/1", "App.Release.Extra.tidy*", "App.Release.gone", "App.Release.migrate/3"]
         )
 
       entered = for c <- doc.calls, c.kind == "entry", do: String.replace_prefix(c.to, "fixture:App.Release.", "")
-      assert Enum.sort(entered) == ["Extra.metrics/0", "migrate/0", "rollback/2"]
+      assert Enum.sort(entered) == ["Extra.metrics/0", "Extra.migrate/0", "Extra.tidy_all/0", "Extra.undo/2", "migrate/0", "rollback/2"]
+      assert callers(doc, "App.Release.Extra.spare/0") == [{"remote", "test/release_test.exs.(top)/0"}]
 
       assert for(n <- doc.notes, n.kind == "entrypoint_not_found", do: n.message) == [
                "entrypoints: App.Release.gone matches no function",

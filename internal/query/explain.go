@@ -253,7 +253,7 @@ func (q *Q) candidates(ctx context.Context, repo string) ([]EntryPoint, error) {
 	   WHERE f.snapshot_id = ?1 AND f.repo = ?2 AND f.test = 0 AND NOT `+TestCode("fl", "f.file")+`
 	     AND f.name NOT GLOB 'anonymous@*' AND f.name != '(top)' AND instr(f.id, '[impl ') = 0
 	     AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.snapshot_id = f.snapshot_id AND e.to_id = f.id AND e.repo = f.repo
-	       AND e.kind NOT IN ('callback', 'entry', 'possible'))
+	       AND e.kind NOT IN ('callback', 'entry', 'possible', 'route'))
 	   ORDER BY f.id`, q.Snapshot, repo)
 	if err != nil {
 		return nil, err

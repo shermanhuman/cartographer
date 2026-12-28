@@ -463,6 +463,9 @@ defmodule Cartographer.ElixirSource do
 
   defp walk({:@, _, [{:impl, _, [value]}]}, env, acc), do: {%{env | impl: value != false}, acc}
 
+  defp walk({:defexception, _, _}, %{module: m} = env, acc) when m != nil,
+    do: {env, %{acc | behaviours: [{m, "Exception"} | acc.behaviours]}}
+
   defp walk({:@, _, [{:behaviour, _, [mod]}]}, env, acc),
     do: {env, %{acc | behaviours: [{env.module, name(mod, env)} | acc.behaviours]}}
 

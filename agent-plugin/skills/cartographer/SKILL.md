@@ -69,7 +69,7 @@ real caller (`kinds`; the last two only when named):
 - `check`: only a call at runtime may reach it, and perhaps tests; read the
   line the row cites.
 - `test-only`: only tests call it.
-- `island`: only unused code calls it.
+- `island`: only unused code, or code only tests call, calls it.
 - `same-module`, `same-context`: only its own module or context calls it, so
   it could be less public.
 

@@ -16,7 +16,7 @@ const (
 	groupDead        = "dead"         // nobody calls it
 	groupCheck       = "check"        // only a possible call at runtime, and perhaps tests
 	groupTestOnly    = "test-only"    // only tests call it
-	groupIsland      = "island"       // only unused code calls it
+	groupIsland      = "island"       // only unused or test-only code calls it
 	groupSameModule  = "same-module"  // only its own module calls it
 	groupSameContext = "same-context" // only its own context calls it
 )
@@ -161,7 +161,7 @@ func (q *Q) judgedFunctions(ctx context.Context, o UncalledOptions) ([]*judged, 
 			f.public = app && kind == "function" && name != "main" && name != "init"
 			f.unexported = !token.IsExported(name)
 		}
-		f.root = !f.public && !private
+		f.root = !f.public && !private && !f.test
 		// Go's methods may be there for an interface; other languages have no
 		// record of their exports.
 		if app && f.root && kind != "top" && name != "main" && name != "init" && o.match(f) {
@@ -303,9 +303,9 @@ func (q *Q) uncalledDoc(ctx context.Context, o UncalledOptions, groups map[strin
 		line := fmt.Sprintf("  FN %s  %s", r.f.ID, q.Loc(r.f.Repo, r.f.File, r.f.Line))
 		if c := by[r.f.ID]; c != nil && c.possible != "" {
 			line += "  may be called at " + c.possible
-			if c.tests {
-				line += ", and tests call it"
-			}
+		}
+		if c := by[r.f.ID]; c != nil && c.tests && r.title != "only tests" {
+			line += "  (tests call it)"
 		}
 		d.L("%s", line)
 	}

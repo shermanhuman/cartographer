@@ -48,6 +48,7 @@ lib/a.ex Shop.Cart private defp
 lib/a.ex Shop.Cart check def
 lib/a.ex Shop.Cart checked_helper def
 lib/a.ex Shop.Cart tested def
+lib/a.ex Shop.Pay test_helper def
 lib/a.ex Shop.Cart island def
 lib/a.ex Shop.Cart loop_a def
 lib/a.ex Shop.Cart loop_b def
@@ -60,6 +61,16 @@ lib/a.ex Shop.Cart toplevel def
 lib/a.ex Shop.Cart (top) top
 lib/a.ex Shop.Pay used def
 lib/a.ex Shop.Pay mfa def
+lib/a.ex Shop.Pay migrated def
+lib/a.ex Shop.Pay after_route def
+lib/a.ex Shop.Cart shown def
+lib/a.ex Shop.Cart deep def
+lib/a.ex Shop.Cart shared def
+lib/a.ex Shop.Cart both def
+lib/a.ex Shop.Cart hidden def
+lib/a.ex Shop.Cart guard defguardp
+lib/a.ex Shop.Cart maybe def
+lib/a.ex Shop.Cart maybe_helper def
 test/support/help.ex Shop.Help unused def
 priv/repo/migrations/1.exs Shop.Migration change def`, `
 Shop.Cart.recursive local Shop.Cart.recursive
@@ -67,6 +78,8 @@ Shop.Cart.callback possible Shop.Cart.check
 Shop.Cart.check remote Shop.Pay.used
 Shop.Cart.check local Shop.Cart.checked_helper
 Shop.Help.unused remote Shop.Cart.tested
+Shop.Cart.tested remote Shop.Pay.test_helper
+Shop.Help.unused remote Shop.Pay.test_helper
 Shop.Help.unused remote Shop.Cart.check
 Shop.Cart.dead local Shop.Cart.island
 Shop.Cart.loop_a local Shop.Cart.loop_b
@@ -78,7 +91,17 @@ Shop.Cart.(top) callback Shop.Cart.callback
 Shop.Cart.(top) route Shop.Cart.routed
 Shop.Cart.(top) entry Shop.Cart.entry
 Shop.Cart.(top) remote Shop.Cart.toplevel
-Shop.Cart.callback mfa Shop.Pay.mfa`),
+Shop.Cart.callback mfa Shop.Pay.mfa
+Shop.Migration.change remote Shop.Pay.migrated
+Shop.Cart.shown remote Shop.Pay.after_route
+Shop.Cart.own local Shop.Cart.deep
+Shop.Cart.Item.nearby remote Shop.Cart.shared
+Shop.Pay.mfa remote Shop.Cart.shared
+Shop.Cart.callback local Shop.Cart.both
+Shop.Cart.Item.nearby remote Shop.Cart.both
+Shop.Cart.private local Shop.Cart.hidden
+Shop.Cart.dead possible Shop.Cart.maybe
+Shop.Cart.maybe local Shop.Cart.maybe_helper`),
 		doc("api", "go", map[string]string{"main.go": "source", "x_test.go": "test"}, `
 main.go main main function
 main.go main init function
@@ -87,11 +110,14 @@ main.go main Server.Handle method
 main.go main handled function
 main.go main Handled function
 main.go lib Captured function
+main.go lib Started function
 x_test.go main TestX function`, `
 main.Server.Handle call main.handled
 main.Server.Handle call main.Handled
-main.main capture lib.Captured`),
+main.main capture lib.Captured
+main.init call lib.Started`),
 	}
+	b.Facts[0].Routes = []facts.Route{{ID: "shop:route:Shop.Router:GET /", Method: "GET", Path: "/", Handler: "shop:Shop.Cart.shown/0", File: "lib/a.ex", Line: 1}}
 	s, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -115,13 +141,13 @@ func TestUncalledGroups(t *testing.T) {
 		count int
 	}{
 		{UncalledOptions{}, `nobody calls it: main.dead Shop.Cart.dead Shop.Cart.recursive
-check first: Shop.Cart.check
+check first: Shop.Cart.check Shop.Cart.maybe
 only tests: Shop.Cart.tested
-only unused code: Shop.Cart.island Shop.Cart.loop_a Shop.Cart.loop_b`, 3},
-		{UncalledOptions{Kinds: []string{"same-module", "same-context"}}, `only its own module: main.Handled Shop.Cart.checked_helper Shop.Cart.own Shop.Cart.toplevel
-only its own context: Shop.Cart.Item.nearby`, 5},
+only unused code: Shop.Cart.hidden Shop.Cart.island Shop.Cart.loop_a Shop.Cart.loop_b Shop.Pay.test_helper`, 3},
+		{UncalledOptions{Kinds: []string{"same-module", "same-context"}}, `only its own module: main.Handled Shop.Cart.checked_helper Shop.Cart.deep Shop.Cart.maybe_helper Shop.Cart.own Shop.Cart.toplevel
+only its own context: Shop.Cart.Item.nearby Shop.Cart.both`, 8},
 		{UncalledOptions{Repo: "api"}, "nobody calls it: main.dead", 1},
-		{UncalledOptions{Context: "Shop.Pay"}, "", 0},
+		{UncalledOptions{Context: "Shop.Pay"}, "only unused code: Shop.Pay.test_helper", 0},
 		{UncalledOptions{Repo: "shop", Limit: 2, Offset: 1}, "nobody calls it: Shop.Cart.recursive\ncheck first: Shop.Cart.check", 2},
 	} {
 		d, n, err := q.Uncalled(context.Background(), c.o)
@@ -143,10 +169,10 @@ only its own context: Shop.Cart.Item.nearby`, 5},
 	}
 
 	out := render(t)(first(q.Uncalled(context.Background(), UncalledOptions{})))
-	has(t, out, "uncalled in every repository: 3 nobody calls it · 1 check first · 1 only tests · 3 only unused code · 4 only its own module · 1 only its own context",
-		"not judged: Go methods 1", "Shop.Cart.dead/0  lib/a.ex:1", "may be called at ", ", and tests call it")
+	has(t, out, "uncalled in every repository: 3 nobody calls it · 2 check first · 1 only tests · 5 only unused code · 6 only its own module · 2 only its own context",
+		"not judged: Go methods 1", "Shop.Cart.dead/0  lib/a.ex:1", "may be called at ", "  (tests call it)")
 	out = render(t)(first(q.Uncalled(context.Background(), UncalledOptions{Limit: 2})))
-	has(t, out, "+6 more: offset=2")
+	has(t, out, "+9 more: offset=2")
 }
 
 func first[T any](d T, _ int, err error) (T, error) { return d, err }
@@ -166,4 +192,18 @@ func TestUncalledRefusesWhatItCannotJudge(t *testing.T) {
 			t.Errorf("%+v: %v, %v; want %q", c.o, d, err, c.want)
 		}
 	}
+}
+
+// A framework's, a person's or a possible call starts a flow: its function
+// is still where one starts.
+func TestCandidatesKeepWhatRunsFromOutside(t *testing.T) {
+	es, err := newUncalled(t, true).candidates(context.Background(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	for _, e := range es {
+		got.WriteString(e.Label + "\n")
+	}
+	has(t, got.String(), "Shop.Cart.callback/0", "Shop.Cart.entry/0", "Shop.Cart.maybe/0")
 }
