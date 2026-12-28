@@ -466,6 +466,11 @@ func archive(ctx context.Context, src, rev, dst string) ([]string, error) {
 			files = append(files, name)
 		}
 	}
+	// git pads the archive past its end marker: unread, that blocks it in a
+	// small pipe, and Wait forever.
+	if _, err := io.Copy(io.Discard, stdout); err != nil {
+		return nil, abort(err)
+	}
 	if err := cmd.Wait(); err != nil {
 		return nil, errors.New(redact(fmt.Sprintf("%v: %s", err, strings.TrimSpace(errb.String()))))
 	}

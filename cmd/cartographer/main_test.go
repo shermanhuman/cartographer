@@ -99,6 +99,9 @@ func TestMain(m *testing.M) {
 	os.Setenv("CARTOGRAPHER_STATE", filepath.Join(dir, "state"))
 	os.Setenv("CARTOGRAPHER_NO_REBUILD", "1") // tests opt in to rebuilds explicitly
 	gitenv.Apply()                            // as run() does, so no test depends on which ran first
+	// Inherited git settings would override the config files tests write.
+	os.Unsetenv("GIT_CONFIG_COUNT")
+	os.Unsetenv("GIT_CONFIG_PARAMETERS")
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
