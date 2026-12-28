@@ -59,12 +59,6 @@ func RunGroup(cmd *exec.Cmd) error {
 	return err
 }
 
-// Expand substitutes {placeholders} in a command (see Plugin).
-func Expand(cmd []string, v map[string]string) []string { return expand(cmd, v) }
-
-// MapEnv renders env as sorted KEY=VALUE pairs.
-func MapEnv(m map[string]string) []string { return mapEnv(m) }
-
 // IsDoc reports whether a tracked file is Markdown the docs patterns include
 // (no patterns: every *.md).
 func IsDoc(file string, patterns []string) bool { return isDoc(file, patterns) }
