@@ -75,15 +75,11 @@ defmodule Cartographer.ElixirCallers do
     # A LiveView's hooks and plugs get the module the router names.
     handed = for r <- parsed.routed, into: values, do: r.module
 
-    {in_handed, others} =
-      functions
-      |> Enum.filter(&(&1.kind in @public and not MapSet.member?(live, &1.id) and not test?.(&1.file)))
-      |> Enum.split_with(&MapSet.member?(handed, module(&1)))
-
-    possible = possible(parsed, in_handed, test?)
-    named = MapSet.new(possible, & &1.to)
-    unnamed = Enum.reject(in_handed, &MapSet.member?(named, &1.id))
-    calls = located(known ++ possible ++ by_library(others ++ unnamed, behaviours), functions, given.root)
+    uncalled = Enum.filter(functions, &(&1.kind in @public and not MapSet.member?(live, &1.id) and not test?.(&1.file)))
+    named = possible(parsed, Enum.filter(uncalled, &MapSet.member?(handed, module(&1))), test?)
+    placed = MapSet.new(named, & &1.to)
+    by_library = by_library(Enum.reject(uncalled, &MapSet.member?(placed, &1.id)), behaviours)
+    calls = located(known ++ named ++ by_library, functions, given.root)
     tops = tops(calls, Map.new(given.modules, &{&1.id, &1}))
 
     notes =
