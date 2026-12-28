@@ -24,8 +24,9 @@ mise exec -- elixir plugins/extract-elixir/extract.exs \
 | `--repo` | required | Repository name; ids are `<repo>:<Module>` and `<repo>:<Module>.<fun>/<arity>`. |
 | `--root` | required | Directory to read. No git operations; the core passes a `git archive` snapshot. |
 | `--revision` | none | Copied to `revision`. |
-| `--source-roots` | `lib` | Comma-separated directories (relative to root) whose `.ex`/`.exs` files are parsed. Paths are literal (no globbing); symlinks are never followed; dot-files and dot-directories are skipped. |
+| `--source-roots` | `lib` | Comma-separated directories (relative to root) whose `.ex`/`.exs` files are parsed. Beside a root named `lib`, `test`, `config`, `priv/repo` and `scripts` are read too, for the calls in them. Paths are literal (no globbing); symlinks are never followed; dot-files and dot-directories are skipped. |
 | `--schema-facts` | none | A facts document from `extract-postgres-schema`. Enables `table_refs`. |
+| `--entrypoints` | none | Comma-separated functions called from outside the code: `Mod.fun`, `Mod.fun/2`, `Mod.prefix*`. |
 | `--ref-roots` | `lib,priv/repo/migrations,scripts` | Directories scanned for table names (`.ex .exs .sql .sh`). |
 | `--hex-cache` | `$HEX_HOME/packages/hexpm`, else `~/.hex/packages/hexpm` | Hex's package cache: the evidence for library calls (see below). Read only. |
 
@@ -34,7 +35,7 @@ Exit status 2 means bad arguments; nothing is written to stdout.
 ## Output
 
 - `files`: every parsed or scanned file; category `source`, `test` (under
-  `test/`), `migration` or `script`.
+  `test/`), `migration`, `config` or `script`.
 - `modules`: `namespace` is the module name split on `.`. `defprotocol P`
   is module `P`. `defimpl P, for: T` is module `P.T` (one per entry of a
   `for:` list, and `for:` defaults to the enclosing module), and its
@@ -43,8 +44,10 @@ Exit status 2 means bad arguments; nothing is written to stdout.
   arguments, `clauses` lists clause lines, and `fingerprint` is the sha256 of
   a structural rendering of each clause's AST with metadata stripped.
   Whitespace and comment edits keep it; body changes do not.
-- `calls`: a `target` (`module`, `name`, `arity`) and never `to`. The core
-  resolves targets. Kinds:
+- `calls`: a `target` (`module`, `name`, `arity`) that the core resolves.
+  Calls from outside function bodies carry `to` as well; their kinds are in
+  [the facts format](../../docs/facts-format.md#elixir-calls-outside-function-bodies).
+  Kinds inside a function:
 
   | Kind | Meaning | `target.module` |
   |---|---|---|
@@ -246,6 +249,7 @@ Exit status 2 means bad arguments; nothing is written to stdout.
   | `empty_root` | A source or ref root has no matching files (or does not exist). |
   | `dependency_missing` | A locked package gives no evidence (not in the Hex cache, a checksum that differs from the lock, another repository, no outer checksum) or a lock can't be read; `file` is `name-version` (or `mix.lock`). |
   | `stdlib_sources_missing` | The runtime has no bundled sources for an Elixir app (`ex_unit`, `elixir`): its `use` quotes give no evidence. |
+  | `entrypoint_not_found` | A name in `--entrypoints` matches no function. |
   | `unknown_table` | An Ecto schema whose table is not in the schema facts. |
   | `duplicate_route` | A route with the method and path of an earlier one. |
   | `heex_parse_error` | A template the tokenizer rejected (the message has its line). |

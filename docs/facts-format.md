@@ -34,6 +34,8 @@ validator: `internal/facts`. Check a plugin's output with
   files.
 - A repository document's `repo` must name a repository in the snapshot
   manifest.
+- The manifest's `callers` is true when its extractors recorded callers
+  outside function bodies. `cartographer uncalled` needs it.
 - Paths are repository-relative with `/` separators. When `files` is present,
   every `file` must be listed in it.
 - `functions[].min_arity` is the smallest arity the definition accepts
@@ -187,6 +189,24 @@ file's. A Go package's own test files have a separate one,
 `(top)[test]/0`. It also stands for a body whose function isn't listed: a
 Go package's second `init`, `func _()`, a Rust procedural macro.
 Package-level code is left out of `stats`.
+
+### Elixir calls outside function bodies
+
+The Elixir extractor (0.8.0) also lists these calls. Each carries both `to`
+and `target`, and none is counted in `stats`.
+
+| `calls[].kind` | A function is called | `precision` |
+|---|---|---|
+| `callback` | by a framework: a behaviour's callback, a protocol's function, a function marked `@impl`, `start_link` or `child_spec` of a module given to a supervisor. From its module's `(top)/0` | `precise` |
+| `route` | by the router: `live`, `forward`, `resources` | `precise` |
+| `quoted` | by code a macro of the project writes where it is used. From the macro | `heuristic` |
+| `mfa` | by its module and name side by side: `{Mod, :fun, args}`, `apply(Mod, :fun, args)`, `use Mod, :fun` | `heuristic` |
+| `entry` | from outside the code, because `entrypoints` in the settings names it. From its module's `(top)/0` | `precise` |
+| `possible` | perhaps, and nothing else calls it: its module is passed as a value, and its name is written as an atom or called on a value | `candidate` |
+
+Module-level code (`@limit Limits.max()`), tests, configuration and scripts
+call from a `(top)/0` of kind `top`: the module's, or, for code outside a
+module, `<path>.(top)/0`.
 
 ### Routes
 

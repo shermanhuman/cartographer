@@ -118,7 +118,8 @@ a repo that sets it for Elixir must list its JavaScript roots too, as in
 `source_roots = ["lib", "test", "assets/js"]`; Go and Rust ignore it), `images`
 (container images built from this repo, so Kubernetes Services resolve to it),
 `[schema]` (how to build the database schema; `postgres = "managed"` runs a
-throwaway PostgreSQL), `[rust] build_scripts` and `contexts_depth`.
+throwaway PostgreSQL), `entrypoints` (Elixir functions called from outside
+the code, see [Code nobody calls](#code-nobody-calls)), `[rust] build_scripts` and `contexts_depth`.
 
 ```sh
 cartographer project add ~/src/my-app     # or my-org/my-app; any member works
@@ -209,6 +210,7 @@ rebuilds as before.
 cartographer find billing charge
 cartographer callers Shop.Orders.total/1 --depth 2
 cartographer impact public.orders          # code that mentions a table, and its callers
+cartographer uncalled --repo shop-app      # public functions nothing really calls
 cartographer serve --open                  # the map in your browser (127.0.0.1)
 cartographer embed Shop.Billing.charge/2   # Markdown + Mermaid for an issue
 ```
@@ -219,8 +221,39 @@ lists the registered projects at `/api/projects`. Both are described in
 
 `cartographer help` lists every command and `cartographer <command> --help`
 its flags. The queries (`status`, `find`, `show`, `callers`, `callees`,
-`impact`, `path`, `table`, `context`) take `--budget` and `--format json`;
-`find`, `callers`, `callees` and `impact` also page with `--limit`/`--offset`.
+`impact`, `path`, `table`, `context`, `uncalled`) take `--budget` and `--format json`;
+`find`, `callers`, `callees`, `impact` and `uncalled` also page with
+`--limit`/`--offset`.
+
+### Code nobody calls
+
+`cartographer uncalled [--repo NAME] [--context NAME]` lists the public
+Elixir functions and the Go functions that have no real caller, by group:
+
+| Group (`--kind`) | The function |
+|---|---|
+| `dead` | nobody calls it |
+| `check` | nobody calls it by name, but its module is passed around and its name is written down where a call at runtime could use it: the row says where. Read that line first |
+| `test-only` | only tests call it |
+| `island` | only unused code calls it |
+| `same-module` | only its own module calls it: it could be private |
+| `same-context` | only its own context calls it |
+
+The first four are listed; the last two are counted until `--kind` names
+them. Framework callbacks, routes, module-level code, configuration and
+scripts count as callers. Go methods and the other languages are counted as
+not judged. `--max N` exits 1 when the groups `--kind` names (`dead` without
+it) hold more than N functions, for a check that keeps the number down.
+
+A function that only a person or a release script calls is `dead` until
+`.cartographer/repo.toml` names it:
+
+```toml
+entrypoints = ["Shop.Release.rollback/2", "Shop.Release.migrate", "Shop.Console.*"]
+```
+
+A map built by an older cartographer didn't record all of these callers, so
+`uncalled` refuses it: run `cartographer refresh`.
 
 Use [`evidence`](docs/serve-api.md#evidence-at-a-revision) for pinned source, test and helper links.
 Its `--format json` returns the versioned API object. Agents can use `map_evidence`.
