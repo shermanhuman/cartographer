@@ -1807,7 +1807,9 @@ defmodule Cartographer.ElixirExtractTest do
       assert callers(doc, "App.Tested.noted/0") == [{"possible", "board/test/app_test.exs.(top)/0"}]
       # What such a file defines stays out of the map, unless the settings list its folder.
       assert for(m <- doc.modules, not String.starts_with?(m.file, "board/lib/"), do: m) == []
-      assert for(f <- doc.functions, not String.starts_with?(f.file, "board/lib/"), uniq: true, do: {f.name, f[:module], f[:fingerprint]}) == [{"(top)", nil, nil}]
+      assert %{name: "scripts/all.exs.(top)", kind: "top"} = script = Enum.find(doc.functions, &(&1.file == "scripts/all.exs"))
+      refute script[:module] || script[:fingerprint]
+      assert for(f <- doc.functions, not String.starts_with?(f.file, "board/lib/"), uniq: true, do: f.kind) == ["top"]
       listed = project(files, source_roots: ["board/lib", "board/test"])
       assert listed.files == doc.files
       assert callers(listed, "App.Tested.go/0") == [{"possible", "App.plan/0"}, {"remote", "AppTest.(top)/0"}]

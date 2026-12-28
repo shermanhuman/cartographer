@@ -201,7 +201,7 @@ defmodule Cartographer.ElixirCallers do
   defp top(f), do: "#{f.module}.(top)/0"
 
   # `Mod.(top)/0` for each module whose own code calls something, and
-  # `path.(top)/0`, in no module, for a file's.
+  # `path.(top)/0`, in no module and so named with its path, for a file's.
   defp tops(calls, modules) do
     for id <- calls |> Enum.map(& &1.from) |> Enum.uniq() |> Enum.sort(), String.ends_with?(id, ".(top)/0") do
       owner = String.replace_suffix(id, ".(top)/0", "")
@@ -209,7 +209,9 @@ defmodule Cartographer.ElixirCallers do
 
       case modules do
         %{^owner => m} -> Map.merge(top, %{module: owner, file: m.file, line: m.line, clauses: [m.line]})
-        _ -> Map.merge(top, %{file: owner |> String.split(":", parts: 2) |> List.last(), line: 1, clauses: [1]})
+        _ ->
+          [_, file] = String.split(owner, ":", parts: 2)
+          Map.merge(top, %{name: file <> ".(top)", file: file, line: 1, clauses: [1]})
       end
     end
   end

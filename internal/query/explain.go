@@ -251,7 +251,7 @@ func (q *Q) candidates(ctx context.Context, repo string) ([]EntryPoint, error) {
 	    LEFT JOIN modules m ON m.snapshot_id = f.snapshot_id AND m.id = f.module
 	    LEFT JOIN files fl ON fl.snapshot_id = f.snapshot_id AND fl.repo = f.repo AND fl.path = f.file
 	   WHERE f.snapshot_id = ?1 AND f.repo = ?2 AND f.test = 0 AND NOT `+TestCode("fl", "f.file")+`
-	     AND f.name NOT GLOB 'anonymous@*' AND f.name != '(top)' AND instr(f.id, '[impl ') = 0
+	     AND f.name NOT GLOB 'anonymous@*' AND f.kind != 'top' AND instr(f.id, '[impl ') = 0
 	     AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.snapshot_id = f.snapshot_id AND e.to_id = f.id AND e.repo = f.repo
 	       AND e.kind NOT IN ('callback', 'entry', 'possible', 'route'))
 	   ORDER BY f.id`, q.Snapshot, repo)
