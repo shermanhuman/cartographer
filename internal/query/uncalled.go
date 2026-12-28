@@ -286,30 +286,30 @@ func (q *Q) uncalledDoc(ctx context.Context, o UncalledOptions, groups map[strin
 		count += len(groups[k])
 	}
 	type row struct {
-		title string
-		f     *judged
+		group, title string
+		f            *judged
 	}
 	var rows []row
 	for _, g := range uncalledGroups {
 		if slices.Contains(listed, g.name) {
 			for _, f := range groups[g.name] {
-				rows = append(rows, row{g.title, f})
+				rows = append(rows, row{g.name, g.title, f})
 			}
 		}
 	}
 	lo, hi := window(len(rows), o.Limit, o.Offset)
 	last := ""
 	for _, r := range rows[lo:hi] {
-		if r.title != last {
+		if r.group != last {
 			d.L("%s", r.title)
-			last = r.title
+			last = r.group
 		}
 		line := fmt.Sprintf("  FN %s  %s", r.f.ID, q.Loc(r.f.Repo, r.f.File, r.f.Line))
 		if c := by[r.f.ID]; c != nil {
 			if c.possible != "" {
 				line += "  may be called at " + c.possible
 			}
-			if c.tests && r.title != "only tests" {
+			if c.tests && r.group != groupTestOnly {
 				line += "  (tests call it)"
 			}
 		}
