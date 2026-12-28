@@ -45,8 +45,8 @@ defmodule Cartographer.ElixirFacts do
     {sources, skipped} = list_files(root, source_roots, ~w(.ex .exs))
     {heex_files, _} = list_files(root, source_roots, ~w(.heex))
     # Evidence for library calls (map-coverage-2): nil hex_cache reads no
-    # dependency source, only the runtime. Read first,
-    # while there is little in memory to collect around.
+    # dependency source, only the runtime. Read first, while there is little
+    # in memory to collect around.
     ev = ElixirDeps.load(root, sources ++ heex_files, opts[:hex_cache])
     helpers = use_helpers(root, sources)
     parse = fn acc, text, rel -> ElixirSource.parse(acc, text, rel, repo, helpers: helpers) end
@@ -92,19 +92,16 @@ defmodule Cartographer.ElixirFacts do
     {http_refs, http_skipped} = ElixirHTTP.refs(parsed.clauses, classified, functions, parsed.attrs)
     browser = events(parsed, classified, functions, repo)
 
-    called = called(classified, routes, browser.events)
-    outside = outside(parsed.outside, defined)
     {more_calls, tops, scripts, entry_notes} =
       ElixirCallers.calls(parsed, %{
         modules: modules,
         functions: functions,
-        outside: outside,
-        called: called,
+        outside: outside(parsed.outside, defined),
+        called: called(classified, routes, browser.events),
         entrypoints: Keyword.get(opts, :entrypoints) || [],
         root: root,
         test?: &(category(&1, apps) == "test")
       })
-
 
     stats =
       marked

@@ -133,16 +133,17 @@ defmodule Cartographer.ElixirCallers do
   defp used(%{kind: "live_component"}), do: "Phoenix.LiveComponent"
   defp used(%{use: module}), do: module
 
-  defp runtime(name) do
+  defp runtime(":" <> erlang), do: runtime_callbacks(erlang)
+  defp runtime(name), do: runtime_callbacks("Elixir." <> name)
+
+  defp runtime_callbacks(name) do
     # One atom per behaviour a project names: Mix.Task has none until loaded.
-    module = String.to_atom(if String.starts_with?(name, ":"), do: tl_colon(name), else: "Elixir." <> name)
+    module = String.to_atom(name)
 
     if Code.ensure_loaded?(module) and function_exported?(module, :behaviour_info, 1),
       do: for({n, a} <- module.behaviour_info(:callbacks), do: "#{n}/#{a}"),
       else: []
   end
-
-  defp tl_colon(":" <> name), do: name
 
   # --- possible calls ----------------------------------------------------------
 

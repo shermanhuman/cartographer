@@ -758,6 +758,7 @@ defmodule Cartographer.ElixirSource do
   defp walk({var, _, ctx}, env, acc) when ident?(var) and is_atom(ctx), do: {env, acc}
 
   defp walk({:{}, _, items}, env, acc), do: walk(items, env, mfas(acc, env, items))
+
   defp walk({fun, meta, args}, env, acc) when ident?(fun) and is_list(args) do
     arity = length(args)
 

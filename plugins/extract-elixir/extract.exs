@@ -19,6 +19,10 @@ defmodule Cartographer.ElixirExtractCLI do
   """
 
   def main(argv) do
+    # Erlang also looks for modules in the current folder: a compiled file in
+    # the repository being read must never load.
+    :code.del_path(~c".")
+
     # 40 MB to start with: growing there step by step copies the syntax trees
     # over and over (an eighth of the time on a large repository).
     Process.flag(:min_heap_size, 5_000_000)

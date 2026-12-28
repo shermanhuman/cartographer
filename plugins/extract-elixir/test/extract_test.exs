@@ -752,6 +752,23 @@ defmodule Cartographer.ElixirExtractTest do
   end
 
   describe "robustness" do
+    test "a compiled file in the repository never loads" do
+      marker = Path.join(tmp_root(%{}), "loaded")
+
+      root =
+        tmp_root(%{
+          "lib/a.ex" => "defmodule A do\n  @behaviour Planted\n  def run(x), do: x\nend\n",
+          "planted.exs" => "defmodule Planted do\n  def behaviour_info(_), do: (File.write!(#{inspect(marker)}, \"\"); [run: 1])\nend\n"
+        })
+
+      {_, 0} = System.cmd("elixirc", ["planted.exs", "-o", "."], cd: root, stderr_to_stdout: true)
+      assert File.exists?(Path.join(root, "Elixir.Planted.beam"))
+      args = [Path.join(Path.expand(@plugin), "extract.exs"), "--repo", "x", "--root", "."]
+      {out, 0} = System.cmd("elixir", args, cd: root)
+      assert out =~ "A.run/1"
+      refute File.exists?(marker)
+    end
+
     test "parse errors become notes and do not abort" do
       root =
         tmp_root(%{

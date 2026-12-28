@@ -214,7 +214,7 @@ func (q *Q) whoCalls(ctx context.Context, fns []*judged) (map[string]*callers, m
 			c.tests = true
 		case caller != nil && caller.module == f.module:
 			c.own = true
-		case caller != nil && caller.context != "" && caller.context == f.context:
+		case caller != nil && caller.context == f.context:
 			c.context = true
 		default:
 			c.others = true
@@ -301,11 +301,13 @@ func (q *Q) uncalledDoc(ctx context.Context, o UncalledOptions, groups map[strin
 			last = r.title
 		}
 		line := fmt.Sprintf("  FN %s  %s", r.f.ID, q.Loc(r.f.Repo, r.f.File, r.f.Line))
-		if c := by[r.f.ID]; c != nil && c.possible != "" {
-			line += "  may be called at " + c.possible
-		}
-		if c := by[r.f.ID]; c != nil && c.tests && r.title != "only tests" {
-			line += "  (tests call it)"
+		if c := by[r.f.ID]; c != nil {
+			if c.possible != "" {
+				line += "  may be called at " + c.possible
+			}
+			if c.tests && r.title != "only tests" {
+				line += "  (tests call it)"
+			}
 		}
 		d.L("%s", line)
 	}
