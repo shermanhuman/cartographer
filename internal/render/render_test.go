@@ -321,7 +321,7 @@ func TestDiffAcrossTheCallersUpgrade(t *testing.T) {
 		return got
 	}
 	upgraded := diff(base, head("20261016T120000Z", true))
-	if !strings.Contains(upgraded, "**0** added · **0** removed functions · calls not compared") || !strings.Contains(upgraded, "Rebuild the base map") {
+	if !strings.Contains(upgraded, "**0** added · **0** removed functions · calls not compared") || !strings.Contains(upgraded, "Rebuild the base map") || strings.Contains(upgraded, "Call graph") {
 		t.Errorf("an upgrade alone reads as a change:\n%s", upgraded)
 	}
 	same := diff(base, head("20261016T130000Z", false))
