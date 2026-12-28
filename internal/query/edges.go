@@ -36,7 +36,7 @@ func (e edge) Has(kind string) bool {
 }
 
 // Notable kinds are drawn and printed: they are not a direct call.
-var notable = map[string]bool{"dispatch": true, "event": true, "http": true, "route": true}
+var notable = map[string]bool{"dispatch": true, "event": true, "http": true, "route": true, "callback": true, "entry": true, "mfa": true, "possible": true}
 
 // Notable returns the edge's kinds that are not a direct call (dispatch,
 // http, route), in order.

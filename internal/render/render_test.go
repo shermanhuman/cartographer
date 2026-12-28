@@ -282,6 +282,54 @@ func TestCapChars(t *testing.T) {
 	}
 }
 
+// A map from a version that didn't record callers outside function bodies:
+// neither those callers nor their calls are changes of the code.
+func TestDiffAcrossTheCallersUpgrade(t *testing.T) {
+	s, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	ctx := context.Background()
+	baseDir, editBase := fixtureCopy(t)
+	editBase("manifest.json", func(m map[string]any) { m["callers"] = false })
+	base, err := s.Import(ctx, baseDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	top := func(m map[string]any) {
+		m["functions"] = append(m["functions"].([]any), map[string]any{"id": "shop-app:Shop.Orders.(top)/0", "module": "shop-app:Shop.Orders", "name": "(top)", "arity": 0, "kind": "top", "file": "lib/shop/orders.ex", "line": 1, "clauses": []any{1}})
+		m["calls"] = append(m["calls"].([]any), map[string]any{"from": "shop-app:Shop.Orders.(top)/0", "to": "shop-app:Shop.Orders.total/1", "kind": "callback", "precision": "precise", "file": "lib/shop/orders.ex", "line": 1})
+	}
+	head := func(id string, callers bool) string {
+		dir, edit := fixtureCopy(t)
+		edit("manifest.json", func(m map[string]any) {
+			m["id"], m["created_at"], m["callers"] = "snapshot-"+id, "2026-10-16T12:00:00Z", callers
+		})
+		edit("facts/shop-app.json", top)
+		got, err := s.Import(ctx, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	diff := func(a, b string) string {
+		got, err := Diff(ctx, s, a, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	upgraded := diff(base, head("20261016T120000Z", true))
+	if !strings.Contains(upgraded, "**0** added · **0** removed functions · calls not compared") || !strings.Contains(upgraded, "Rebuild the base map") || strings.Contains(upgraded, "Call graph") {
+		t.Errorf("an upgrade alone reads as a change:\n%s", upgraded)
+	}
+	same := diff(base, head("20261016T130000Z", false))
+	if !strings.Contains(same, "**0** added · **0** removed functions · calls **+1 / −0**") || strings.Contains(same, "aren't compared") {
+		t.Errorf("a module's first call outside its functions should be one new call and no new function:\n%s", same)
+	}
+}
+
 // A function whose arity set changed and whose body also changed is listed
 // once, as a signature change, and counted once.
 func TestDiffSignatureChangeNotAlsoBody(t *testing.T) {

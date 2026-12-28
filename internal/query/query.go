@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/shermanhuman/cartographer/internal/ident"
@@ -493,15 +492,6 @@ func (q *Q) entityLine(e Entity) string {
 		s += "  \"" + e.Label + "\""
 	}
 	return s
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 func decode[T any](raw string) T {

@@ -11,7 +11,7 @@
 #   - never a wrong host: an HTTP ref's host is written in a base_url: or
 #     module-attribute line of its own file.
 ExUnit.start()
-for f <- ~w(heex_tokenizer.exs heex.exs source.exs deps.exs http.exs facts.exs), do: Code.require_file("../" <> f, __DIR__)
+for f <- ~w(heex_tokenizer.exs heex.exs source.exs deps.exs http.exs callers.exs facts.exs), do: Code.require_file("../" <> f, __DIR__)
 Code.require_file("support/hex_fixture.exs", __DIR__)
 Code.require_file("support/stub_libs.exs", __DIR__)
 

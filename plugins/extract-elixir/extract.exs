@@ -5,18 +5,28 @@ Code.require_file("heex.exs", __DIR__)
 Code.require_file("source.exs", __DIR__)
 Code.require_file("deps.exs", __DIR__)
 Code.require_file("http.exs", __DIR__)
+Code.require_file("callers.exs", __DIR__)
 Code.require_file("facts.exs", __DIR__)
 
 defmodule Cartographer.ElixirExtractCLI do
   @usage """
   usage: elixir extract.exs --repo NAME --root DIR [--revision SHA]
                             [--source-roots lib,test] [--schema-facts FILE]
+                            [--entrypoints Mod.fun,Mod.fun/2,Mod.*]
                             [--ref-roots lib,priv/repo/migrations,scripts]
                             [--hex-cache DIR]   (default $HEX_HOME/packages/hexpm,
                                                  or ~/.hex/packages/hexpm)
   """
 
   def main(argv) do
+    # Erlang also looks for modules in the current folder: a compiled file in
+    # the repository being read must never load.
+    :code.del_path(~c".")
+
+    # 40 MB to start with: growing there step by step copies the syntax trees
+    # over and over (an eighth of the time on a large repository).
+    Process.flag(:min_heap_size, 5_000_000)
+
     {opts, rest, invalid} =
       OptionParser.parse(argv,
         strict: [
@@ -25,6 +35,7 @@ defmodule Cartographer.ElixirExtractCLI do
           revision: :string,
           source_roots: :string,
           ref_roots: :string,
+          entrypoints: :string,
           schema_facts: :string,
           hex_cache: :string,
           help: :boolean
@@ -54,6 +65,7 @@ defmodule Cartographer.ElixirExtractCLI do
         revision: opts[:revision],
         source_roots: roots(opts[:source_roots], "--source-roots"),
         ref_roots: roots(opts[:ref_roots], "--ref-roots"),
+        entrypoints: String.split(opts[:entrypoints] || "", ",", trim: true),
         schema_facts: schema,
         hex_cache: opts[:hex_cache] || default_hex_cache()
       )

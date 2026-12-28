@@ -70,6 +70,15 @@ type PathIn struct {
 	Budget int    `json:"budget,omitempty" jsonschema:"output budget in tokens, default 2000"`
 }
 
+type UncalledIn struct {
+	Repo    string   `json:"repo,omitempty" jsonschema:"only this repository"`
+	Context string   `json:"context,omitempty" jsonschema:"only this context or module"`
+	Kinds   []string `json:"kinds,omitempty" jsonschema:"groups to list: dead, check (a runtime call may reach it), test-only, island (only unused code calls it), same-module, same-context; default the first four"`
+	Limit   int      `json:"limit,omitempty" jsonschema:"max functions listed"`
+	Offset  int      `json:"offset,omitempty" jsonschema:"skip results (paging)"`
+	Budget  int      `json:"budget,omitempty" jsonschema:"output budget in tokens, default 2000"`
+}
+
 type StatusIn struct {
 	Budget int `json:"budget,omitempty" jsonschema:"output budget in tokens, default 2000"`
 }
@@ -149,6 +158,14 @@ func New(o Options) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "map_context", Description: "A subsystem (module namespace cluster, or an area id area:<repo>:<slug> grouping contexts): its summary and area, its modules, the tables its code mentions, and docs."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in Ref) (*mcp.CallToolResult, any, error) {
 			return run(ctx, in.Budget, func(q *query.Q) (*output.Doc, error) { return q.Context(ctx, in.Ref) })
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "map_uncalled", Description: "Public Elixir functions and Go functions without a real caller, by group: nobody calls it, check first, only tests, only unused code; counts those only their own module or context uses. Show the list; delete nothing by it without the user's word."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in UncalledIn) (*mcp.CallToolResult, any, error) {
+			nonNegative(&in.Limit, &in.Offset)
+			return run(ctx, in.Budget, func(q *query.Q) (*output.Doc, error) {
+				d, _, err := q.Uncalled(ctx, query.UncalledOptions{Repo: in.Repo, Context: in.Context, Kinds: in.Kinds, Limit: in.Limit, Offset: in.Offset})
+				return d, err
+			})
 		})
 	if o.Extra != nil {
 		o.Extra(s, o.Prepare)

@@ -197,6 +197,7 @@ func Build(ctx context.Context, c *Config, o BuildOptions) (*bundle.Manifest, er
 		SnapshotFormat: bundle.Format,
 		ID:             bundle.SnapshotID(c.Name, now),
 		CreatedAt:      now.Format(time.RFC3339),
+		Callers:        true,
 		Workspace:      c.Name,
 		Contexts:       bundle.ContextCfg{Depth: c.Contexts.Depth},
 	}

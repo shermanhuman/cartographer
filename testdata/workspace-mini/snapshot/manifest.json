@@ -3,6 +3,7 @@
   "id": "snapshot-20261015T120000Z",
   "created_at": "2026-10-15T12:00:00Z",
   "workspace": "mini",
+  "callers": true,
   "repos": [
     {"name": "shop-app", "url": "https://github.com/example/shop-app", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
     {"name": "shop-worker", "url": "https://github.com/example/shop-worker", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}

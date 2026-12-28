@@ -69,6 +69,14 @@
       "file": "stats.go",
       "line": 15,
       "precision": "precise"
+    },
+    {
+      "from": "fixture:./Use/0",
+      "to": "fixture:./T.M/0",
+      "kind": "capture",
+      "file": "stats.go",
+      "line": 17,
+      "precision": "precise"
     }
   ],
   "stats": [

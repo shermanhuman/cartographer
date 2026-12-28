@@ -469,6 +469,25 @@ func TestPruneFailureAfterImportIsNotABuildFailure(t *testing.T) {
 	}
 }
 
+// What the uncalled list needs from a build: the settings' entrypoints reach
+// the Elixir extractor, and the map says it has every caller.
+func TestBuildRecordsCallers(t *testing.T) {
+	x := newH(t)
+	_, sales, _ := x.world()
+	x.push("sales", map[string]string{".cartographer/repo.toml": settings("shop", "acme/admin", `extract = ["elixir"]`, `entrypoints = ["Sales.Release.*", "Sales.tidy/1"]`)})
+	x.register(sales)
+	res, err := x.runner().Cycle(context.Background(), "shop", true)
+	if err != nil || !res.Imported {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if m, _ := x.s.Manifest(context.Background(), res.Snapshot); !m.Callers {
+		t.Error("the manifest has no callers mark")
+	}
+	if b, _ := os.ReadFile(filepath.Join(x.dir, "elixir.env")); !strings.Contains(string(b), "ENTRYPOINTS=Sales.Release.*,Sales.tidy/1\n") {
+		t.Errorf("the extractor didn't get the entrypoints:\n%s", b)
+	}
+}
+
 // A prefix pin (elixir 1.19) is recorded as the version mise ran
 // (1.19.5-otp-28) in the manifest, and a newer installed patch changes the
 // inputs digest, so it rebuilds.

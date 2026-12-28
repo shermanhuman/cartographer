@@ -165,7 +165,9 @@ func (p *Prints) list(ctx context.Context, query string, args ...any) ([]string,
 	return out, rows.Err()
 }
 
-// hashMembers hashes "id=fingerprint" of each member, sorted.
+// hashMembers hashes "id=fingerprint" of each member, sorted. One without a
+// fingerprint, such as the (top) that stands for a module's own calls, is
+// left out: no explanation is written about it.
 func (p *Prints) hashMembers(ctx context.Context, kind string, ids []string) (string, error) {
 	sort.Strings(ids)
 	parts := []string{kind}
@@ -173,6 +175,9 @@ func (p *Prints) hashMembers(ctx context.Context, kind string, ids []string) (st
 		fp, _, err := p.Get(ctx, id)
 		if err != nil {
 			return "", err
+		}
+		if fp == "" {
+			continue
 		}
 		parts = append(parts, id+"="+fp)
 	}

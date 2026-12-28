@@ -34,6 +34,8 @@ validator: `internal/facts`. Check a plugin's output with
   files.
 - A repository document's `repo` must name a repository in the snapshot
   manifest.
+- The manifest's `callers` is true when its extractors recorded callers
+  outside function bodies. `cartographer uncalled` needs it.
 - Paths are repository-relative with `/` separators. When `files` is present,
   every `file` must be listed in it.
 - `functions[].min_arity` is the smallest arity the definition accepts
@@ -42,7 +44,8 @@ validator: `internal/facts`. Check a plugin's output with
   (Erlang's maximum arity); documents outside that range are rejected.
   Extractors for languages without that limit clamp to 255.
 - `functions[].fingerprint` is an opaque hash of the function's source.
-  Annotations that cite a function go stale when its fingerprint changes.
+  Annotations that cite a function go stale when its fingerprint changes. A
+  function without one, such as a `(top)`, counts in no module's fingerprint.
 
 ## Ids
 
@@ -57,9 +60,11 @@ starts with `<repo>:`.
 | Go module (a package) | `<repo>:<package dir>` | `api:internal/app` |
 | Go function | `<repo>:<package dir>.<Type>.<name>/<arity>` (no `.<Type>` for a function); methods are in their package's module | `api:internal/app.Server.run/1`, `api:internal/app.Keys/1` |
 | Go route | `<repo>:route:<package dir>:<METHOD> <path>` (`*` for any method) | `api:route:internal/app:GET /items/{id}` |
+| Go package-level code | `<repo>:<package dir>.(top)/0`; `(top)[test]/0` in the package's own `_test.go` files | `api:internal/app.(top)/0`, `api:internal/app.(top)[test]/0`, `api:./(top)/0`, `api:internal/app[test].(top)/0` |
 | Rust module (a module) | `<repo>:<crate dir>::<module path>` | `svc:crates/shapes::geo` |
 | Rust module (a type, trait or impl) | `<repo>:<crate dir>::<module path>.<Type>[impl <Trait>]` | `svc:crates/shapes::geo.Circle`, `svc:crates/shapes.Shape`, `svc:crates/shapes::a.A[impl Service]` |
 | Rust function | `<repo>:<crate dir>::<module path>.<Type>[impl <Trait>].<name>/<arity>`, in the module of its type, trait or impl | `svc:crates/shapes::geo.Circle[impl Shape].area/0` |
+| Rust module-level code | `<repo>:<crate dir>::<module path>.(top)/0` | `svc:crates/shapes::geo.(top)/0` |
 | Elixir template function | a colocated `name.html.heex` is its module's `render/1`; an `embed_templates` file is `<repo>:<Module>.<file name>/1` (the names Phoenix compiles) | `shop:ShopWeb.PageHTML.home/1` |
 | JavaScript or TypeScript module | `<repo>:<path>` | `shop:assets/js/app.js` |
 | JavaScript or TypeScript function | `<repo>:<path>:<name>/<arity>`: `name` qualified by its class or object binding, `anonymous@<line>:<column>` when it has none, `#2`, `#3`, … for a repeated name in a file | `shop:assets/js/app.js:Hooks.Chart.mounted/0`, `shop:assets/js/app.js:anonymous@4:23/1` |
@@ -163,9 +168,47 @@ which implementation runs isn't proven. A Rust call through a trait links to
 the implementations of that trait only, matched by the trait's own symbol
 (the path in each `impl` header), not its name: `a::Service` and
 `b::Service` stay apart. A call on a concrete receiver keeps the
-compiler's resolution, `precise`. A reference to a callable that isn't
-invoked (a method value, a registration) is never a call; it is counted in
-`stats.refs`.
+compiler's resolution, `precise`.
+
+### Functions named without being invoked
+
+In Go and Rust, `kind` `capture` marks a function of the repository that is
+named but not invoked there: passed as a value, assigned, registered
+(`c.Answered = reportVersion`). It is a call from the function around it,
+`precise`, to the function named; an interface or trait method isn't
+dispatched. `stats.refs` counts every reference in a function that isn't
+invoked, external ones too; none is a call site. An import (a Rust `use`) is
+not a capture.
+
+### Package-level code
+
+Code outside any function (a Go `var handlers = …`, a Rust `static`) calls
+and captures from its package's `(top)/0` (in Rust, its module's), kind
+`top`. It is listed only when that code names a function of the repository,
+in the first file (by path) that does, at line 1. A Go package's own test files have a separate one,
+`(top)[test]/0`. It also stands for a body whose function isn't listed: a
+Go package's second `init`, `func _()`, a Rust procedural macro.
+Package-level code is left out of `stats`.
+
+### Elixir calls outside function bodies
+
+The Elixir extractor (0.8.0) also lists these calls. Each carries both `to`
+and `target`, and none is counted in `stats`.
+
+| `calls[].kind` | A function is called | `precision` |
+|---|---|---|
+| `callback` | by a framework: a behaviour's callback, a protocol's function, a function marked `@impl`, `start_link` or `child_spec` of a module given to a supervisor. From its module's `(top)/0` | `precise` |
+| `route` | by the router: `live`, `forward`, `resources`, and a verb whose path isn't plain text or stands inside `resources` | `precise` |
+| `quoted` | by code a macro of the project writes where it is used, from the macro; or by a definition whose module isn't known, such as `defimpl P, for: mod` in a loop, from the code around it | `heuristic` |
+| `mfa` | by its module and name side by side: `{Mod, :fun, args}`, `apply(Mod, :fun, args)`, `use Mod, :fun` | `heuristic` |
+| `entry` | from outside the code, because `entrypoints` in the settings names it. From its module's `(top)/0` | `precise` |
+| `possible` | perhaps, and no code but tests calls it: its name is called on a module the code doesn't name (`mod.fun()`, `apply(mod, :fun, [])`, or in a quote that doesn't define it); its name is written as an atom, and its module is passed as a value or writes the name itself outside a function; or its module uses a library that calls it by default, or that the extractor doesn't know (the line is the `use`) | `candidate` |
+
+Module-level code (`@limit Limits.max()`) calls from its module's `(top)/0`,
+kind `top`. Code outside a module calls from `<path>.(top)/0`, which is in no
+module. So does everything in a file read only for its calls: `test`,
+`config`, `priv/repo` and `scripts` beside a `lib`, where the source roots
+don't name them. What such a file defines isn't listed.
 
 ### Routes
 

@@ -40,7 +40,8 @@ topic discovery. Registration trusts code from the displayed members.
 
    Every other member names `project`, `anchor = "my-org/my-app"`,
    `extract` (`go`, `rust`, `elixir`, `javascript`, `kubernetes`) and
-   `docs`. Optional keys: `source_roots`, `images` (container images built
+   `docs`. Optional keys: `source_roots`, `entrypoints` (Elixir
+   functions a person or a release script calls: `Mod.fun/2`, `Mod.*`), `images` (container images built
    from this repo, so Kubernetes Services resolve to it), `[schema]` (the
    repo whose migrations define the database: `prepare`, `env`, `capture`,
    `cache_key`, `postgres = "managed"` for a throwaway PostgreSQL),

@@ -150,6 +150,7 @@ while [ $# -gt 0 ]; do
   --root) root=$2; shift 2 ;;
   --revision) rev=$2; shift 2 ;;
   --schema-facts) schema=$2; shift 2 ;;
+  --entrypoints) echo "ENTRYPOINTS=$2" >> '` + filepath.Join(x.dir, "elixir.env") + `'; shift 2 ;;
   *) shift 2 ;;
   esac
 done

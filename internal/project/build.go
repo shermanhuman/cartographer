@@ -154,6 +154,7 @@ func Build(ctx context.Context, o BuildOptions) (*bundle.Manifest, error) {
 		SnapshotFormat: bundle.Format,
 		ID:             bundle.SnapshotID(o.Name, now),
 		CreatedAt:      now.Format(time.RFC3339),
+		Callers:        true,
 		Workspace:      o.Name,
 		Contexts:       bundle.ContextCfg{Depth: 2},
 		Source:         o.Source,
@@ -352,7 +353,7 @@ func Build(ctx context.Context, o BuildOptions) (*bundle.Manifest, error) {
 						}
 					}
 				case "elixir":
-					argv = []string{"elixir", filepath.Join(o.PluginsDir, "extract-elixir", "extract.exs"), "--repo", name, "--root", t.root, "--revision", t.Commit, "--source-roots", roots, "--schema-facts", schemaFacts}
+					argv = []string{"elixir", filepath.Join(o.PluginsDir, "extract-elixir", "extract.exs"), "--repo", name, "--root", t.root, "--revision", t.Commit, "--source-roots", roots, "--schema-facts", schemaFacts, "--entrypoints", strings.Join(t.Settings.Entrypoints, ",")}
 				case "javascript":
 					tsDir, err := o.Mise.Where(ctx, TypeScript)
 					if err != nil {

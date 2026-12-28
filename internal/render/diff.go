@@ -21,6 +21,7 @@ const DiffDepth = 2
 type dfn struct {
 	ID, Repo, Module, Name, Label, File, FP string
 	Arity, MinArity, Line                   int
+	Top                                     bool // code outside any function, not one that's added or removed
 }
 
 type pair struct{ From, To string }
@@ -51,7 +52,7 @@ func loadFacts(ctx context.Context, db *sql.DB, sid string) (*snapFacts, error) 
 	}
 	f := &snapFacts{id: sid, fns: map[string]dfn{}, nodes: map[string]dfn{}, edges: map[pair]edgeInfo{}, refs: map[refKey]int{}}
 	rows, err := db.QueryContext(ctx, `
-	  SELECT f.id, f.repo, f.module, coalesce(m.name, ''), f.name, f.arity, f.min_arity, f.fingerprint, f.file, f.line
+	  SELECT f.id, f.repo, f.module, coalesce(m.name, ''), f.name, f.arity, f.min_arity, f.fingerprint, f.file, f.line, f.kind = 'top'
 	    FROM functions f LEFT JOIN modules m ON m.snapshot_id = f.snapshot_id AND m.id = f.module
 	   WHERE f.snapshot_id = ?`, sid)
 	if err != nil {
@@ -60,7 +61,7 @@ func loadFacts(ctx context.Context, db *sql.DB, sid string) (*snapFacts, error) 
 	for rows.Next() {
 		var d dfn
 		var mod string
-		if err := rows.Scan(&d.ID, &d.Repo, &d.Module, &mod, &d.Name, &d.Arity, &d.MinArity, &d.FP, &d.File, &d.Line); err != nil {
+		if err := rows.Scan(&d.ID, &d.Repo, &d.Module, &mod, &d.Name, &d.Arity, &d.MinArity, &d.FP, &d.File, &d.Line, &d.Top); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -215,14 +216,14 @@ func Diff(ctx context.Context, s *store.Store, baseID, headID string) (string, e
 
 	var added, removed, body []dfn
 	for id, f := range head.fns {
-		if _, ok := base.fns[id]; !ok && !inSig[id] {
+		if _, ok := base.fns[id]; !ok && !inSig[id] && !f.Top {
 			added = append(added, f)
 		}
 	}
 	for id, f := range base.fns {
 		h, ok := head.fns[id]
 		switch {
-		case !ok && !inSig[id]:
+		case !ok && !inSig[id] && !f.Top:
 			removed = append(removed, f)
 		case ok && !inSig[id] && f.FP != "" && h.FP != "" && f.FP != h.FP:
 			// A function already listed under a signature change is not
@@ -235,6 +236,20 @@ func Diff(ctx context.Context, s *store.Store, baseID, headID string) (string, e
 	byID(removed)
 	byID(body)
 
+	// A version that records callers outside function bodies finds calls an
+	// older one left out: between the two, a new call says nothing.
+	bm, err := s.Manifest(ctx, baseID)
+	if err != nil {
+		return "", err
+	}
+	hm, err := s.Manifest(ctx, headID)
+	if err != nil {
+		return "", err
+	}
+	comparable := bm.Callers == hm.Callers
+	if !comparable {
+		base.edges = head.edges
+	}
 	var addedEdges, removedEdges []pair
 	for p := range head.edges {
 		if _, ok := base.edges[p]; !ok {
@@ -382,11 +397,16 @@ func Diff(ctx context.Context, s *store.Store, baseID, headID string) (string, e
 
 	var b strings.Builder
 	b.WriteString("## cartographer impact\n\n")
-	if changedN+len(added)+len(removed)+len(addedEdges)+len(removedEdges)+len(newRefs) == 0 {
+	calls := fmt.Sprintf("calls **+%d / −%d**", len(addedEdges), len(removedEdges))
+	if !comparable {
+		calls = "calls not compared"
+		b.WriteString("Calls aren't compared: another cartographer version made the base map, and only one of the two maps has the callers outside function bodies. Rebuild the base map.\n\n")
+	}
+	if comparable && changedN+len(added)+len(removed)+len(addedEdges)+len(removedEdges)+len(newRefs) == 0 {
 		b.WriteString("No function, call or table-reference changes between these snapshots.\n\n")
 	} else {
-		fmt.Fprintf(&b, "**%d** changed · **%d** added · **%d** removed functions · calls **+%d / −%d** · **%d** callers affected (%d cross-repo) · **%d** new table reference(s)\n\n",
-			changedN, len(added), len(removed), len(addedEdges), len(removedEdges), len(affected), crossN, len(newRefs))
+		fmt.Fprintf(&b, "**%d** changed · **%d** added · **%d** removed functions · %s · **%d** callers affected (%d cross-repo) · **%d** new table reference(s)\n\n",
+			changedN, len(added), len(removed), calls, len(affected), crossN, len(newRefs))
 	}
 
 	type row struct{ change, fn, where string }
