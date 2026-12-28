@@ -16,6 +16,7 @@ anchor = "acme/admin"
 extract = ["go", "kubernetes"]
 docs = false
 source_roots = ["lib"]
+entrypoints = ["Shop.Release.migrate", "Shop.Release.rollback/2", "Shop.Console.*", "Shop.Tasks.run_*", "Shop.ok?/1"]
 images = ["shop-web"]
 contexts_depth = 3
 [rust]
@@ -25,7 +26,7 @@ build_scripts = false
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.Docs.None || s.Rust.BuildScriptsOn() || s.Anchor != "acme/admin" || s.ContextsDepth != 3 {
+	if !s.Docs.None || s.Rust.BuildScriptsOn() || s.Anchor != "acme/admin" || s.ContextsDepth != 3 || len(s.Entrypoints) != 5 {
 		t.Errorf("%+v", s)
 	}
 	if s, err := project.ParseSettings([]byte("project = \"shop\"\ndocs = []\n"), "acme/a"); err != nil || s.Docs.None || len(s.Docs.Patterns) != 0 {
@@ -46,6 +47,8 @@ build_scripts = false
 		{`project = "shop"` + "\n[schema]\nprepare = \"x\"\n", "schema.capture is required"},
 		{`project = "shop"` + "\n[schema]\ncapture = [\"x\"]\npostgres = \"docker\"\n", `schema.postgres "docker": the only value is "managed"`},
 		{`project = "shop"` + "\nsource_roots = [\"../up\"]\n", "source_roots"},
+		{`project = "shop"` + "\nentrypoints = [\"Shop.a,Shop.b\"]\n", "entrypoints"},
+		{`project = "shop"` + "\nentrypoints = [\"migrate\"]\n", "entrypoints"},
 	} {
 		if _, err := project.ParseSettings([]byte(bad.toml), "acme/sales"); err == nil || !strings.Contains(err.Error(), bad.want) {
 			t.Errorf("%q: want %q, got %v", bad.toml, bad.want, err)

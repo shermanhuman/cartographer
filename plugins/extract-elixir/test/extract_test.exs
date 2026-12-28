@@ -4,6 +4,7 @@ Code.require_file("../heex.exs", __DIR__)
 Code.require_file("../source.exs", __DIR__)
 Code.require_file("../deps.exs", __DIR__)
 Code.require_file("../http.exs", __DIR__)
+Code.require_file("../callers.exs", __DIR__)
 Code.require_file("../facts.exs", __DIR__)
 Code.require_file("support/hex_fixture.exs", __DIR__)
 Code.require_file("support/stub_libs.exs", __DIR__)
@@ -79,7 +80,7 @@ defmodule Cartographer.ElixirExtractTest do
 
       assert doc.producer == %{
                name: "extract-elixir",
-               version: "0.7.0",
+               version: "0.8.0",
                call_precision: "precise"
              }
 
@@ -110,7 +111,7 @@ defmodule Cartographer.ElixirExtractTest do
       assert fun(doc, "Shop.Orders.validate/1").kind == "defp"
       assert fun(doc, "Shop.Orders.refund/1").kind == "defdelegate"
       assert fun(doc, "Shop.OrdersTest.sample/0").file == "test/shop/orders_test.exs"
-      assert Enum.all?(doc.functions, &(&1.fingerprint =~ ~r/\A[0-9a-f]{64}\z/))
+      assert Enum.all?(doc.functions, &(&1.kind == "top" or &1.fingerprint =~ ~r/\A[0-9a-f]{64}\z/))
       # Generated definitions are notes, not functions.
       refute Enum.any?(doc.functions, &(&1.name in ["kg", "lb"]))
 
@@ -120,7 +121,7 @@ defmodule Cartographer.ElixirExtractTest do
 
     test "calls name alias-expanded targets and are not resolved to ids" do
       doc = fixture_doc()
-      refute Enum.any?(doc.calls, &Map.has_key?(&1, :to))
+      refute Enum.any?(doc.calls, &(Map.has_key?(&1, :to) and not String.ends_with?(&1.from, "(top)/0")))
 
       # Pipes add the piped argument to the arity.
       assert [
@@ -719,11 +720,11 @@ defmodule Cartographer.ElixirExtractTest do
       assert new != old
       File.write!(path, new)
       doc = build(repo: "shop", root: root)
-      Map.new(doc.functions, &{&1.id, &1.fingerprint})
+      Map.new(doc.functions, &{&1.id, &1[:fingerprint]})
     end
 
     test "survive whitespace and comment edits, change with the body" do
-      base = Map.new(fixture_doc().functions, &{&1.id, &1.fingerprint})
+      base = Map.new(fixture_doc().functions, &{&1.id, &1[:fingerprint]})
 
       reformatted =
         fingerprints(fn text ->
@@ -750,6 +751,23 @@ defmodule Cartographer.ElixirExtractTest do
   end
 
   describe "robustness" do
+    test "a compiled file in the repository never loads" do
+      marker = Path.join(tmp_root(%{}), "loaded")
+
+      root =
+        tmp_root(%{
+          "lib/a.ex" => "defmodule A do\n  @behaviour Planted\n  def run(x), do: x\nend\n",
+          "planted.exs" => "defmodule Planted do\n  def behaviour_info(_), do: (File.write!(#{inspect(marker)}, \"\"); [run: 1])\nend\n"
+        })
+
+      {_, 0} = System.cmd("elixirc", ["planted.exs", "-o", "."], cd: root, stderr_to_stdout: true)
+      assert File.exists?(Path.join(root, "Elixir.Planted.beam"))
+      args = [Path.join(Path.expand(@plugin), "extract.exs"), "--repo", "x", "--root", "."]
+      {out, 0} = System.cmd("elixir", args, cd: root)
+      assert out =~ "A.run/1"
+      refute File.exists?(marker)
+    end
+
     test "parse errors become notes and do not abort" do
       root =
         tmp_root(%{
@@ -787,8 +805,8 @@ defmodule Cartographer.ElixirExtractTest do
       decoded = JSON.decode!(json)
       assert Enum.map(decoded["functions"], & &1["id"]) == ["fixture:Latin1.name/0"]
 
-      assert [%{"kind" => "invalid_utf8", "file" => "lib/latin1.ex"}] =
-               Enum.filter(decoded["notes"], &(&1["kind"] == "invalid_utf8"))
+      assert for(%{"kind" => "invalid_utf8", "file" => file} <- decoded["notes"], do: file) ==
+               ["lib/latin1.ex", "priv/repo/migrations/1_orders.exs"]
 
       texts = Map.new(decoded["table_refs"], &{&1["file"], &1["text"]})
       assert texts["scripts/load.sql"] == "insert into orders values ('caf\uFFFD');"
@@ -1029,7 +1047,7 @@ defmodule Cartographer.ElixirExtractTest do
       assert [%{target: %{module: "Circle", name: "area"}, kind: "remote"}] =
                from(doc, "Shape.Circle.area/1", "area")
 
-      assert Enum.map(doc.functions, & &1.id) |> Enum.sort() == [
+      assert for(f <- doc.functions, f.kind != "top", do: f.id) |> Enum.sort() == [
                "fixture:Circle.area/1",
                "fixture:Shape.Circle.area/1",
                "fixture:Shape.Rect.area/1",
@@ -1718,4 +1736,521 @@ defmodule Cartographer.ElixirExtractTest do
     end
   end
 
+  # Who may call each function besides function bodies: docs/facts-format.md,
+  # "Elixir calls outside function bodies".
+  describe "callers outside function bodies" do
+    defp callers(doc, function) do
+      for c <- doc.calls, c[:to] == "fixture:" <> function, do: {c.kind, String.replace_prefix(c.from, "fixture:", "")}
+    end
+
+    defp project(files, opts), do: build([repo: "fixture", root: tmp_root(files)] ++ opts)
+
+    test "module-level code, quotes, tests, configuration and scripts call functions" do
+      files = %{
+        "board/lib/app.ex" => """
+        defmodule App do
+          @limit App.Limits.max()
+          @pad App.Limits.pad()
+          @doc "At most \#{App.Limits.shown()}."
+          @spec typed(integer) :: App.Limits.unused()
+          defmacro watch(name) do
+            quote do
+              App.Log.write(unquote(App.Names.clean(name)))
+              def shown(x \\\\ App.Quoted.default(), unquote(App.Quoted.arg())), do: ~H"<App.Quoted.part x={x} />"
+              &unquote(App.Quoted.mod()).go/1
+              &(unquote(App.Quoted.fun()) / 1)
+            end
+          end
+          for {name, n} <- [a: 1] do
+            def unquote(name)(x \\\\ App.Made.default()) when x in unquote(App.Made.list()), do: App.Made.body(unquote(n), x)
+          end
+          def limit, do: {@limit, @pad}
+          def plan, do: {App.Tested, [:go, :stop]}
+          def typed(x), do: x
+        end
+        defmodule App.Limits do
+          def max, do: 1
+          def umbrella, do: 1
+          def shown, do: 1
+          def pad(n \\\\ 1), do: n
+          def unused, do: 2
+        end
+        defmodule App.Docs do
+          @moduledoc App.Quoted.text()
+          for mod <- [A, B] do
+            defimpl Inspect, for: mod do
+              def inspect(x, _), do: App.Quoted.shown(x)
+            end
+          end
+        end
+        defmodule App.Quoted do
+          def default, do: 1
+          def arg, do: 1
+          def part(a), do: a
+          def mod, do: 1
+          def fun, do: 1
+          def text, do: ""
+          def shown(x), do: x
+        end
+        def outside(x), do: App.Quoted.shown(x)
+        defmodule App.Made do
+          def default, do: 1
+          def list, do: [1]
+          def body(n, x), do: {n, x}
+        end
+        defmodule App.Log, do: def write(x), do: x
+        defmodule App.Names, do: def clean(x), do: x
+        defmodule App.Tested do
+          def go, do: 1
+          def stop, do: 1
+          def noted, do: 1
+        end
+        defmodule App.Hook, do: def attach(_), do: 1
+        defmodule App.Backfill do
+          def run, do: 1
+          def all, do: 1
+          def seed, do: 1
+        end
+        """,
+        "board/test/app_test.exs" =>
+          "defmodule AppTest do\n  use ExUnit.Case\n  test \"goes\", do: assert(App.Tested.go() == 1)\n  def stop, do: App.Tested.stop()\n  def note, do: [:noted, :note, :stop, __MODULE__]\n  def any(mod), do: mod.unused()\nend\n",
+        "board/config/config.exs" => "import Config\nconfig :app, hook: &App.Hook.attach/1\n",
+        "board/scripts/backfill.exs" => "App.Backfill.run()\n",
+        "board/priv/repo/seeds.exs" => "App.Backfill.seed()\n",
+        "scripts/all.exs" => "App.Backfill.all()\n",
+        "config/config.exs" => "import Config\nconfig :app, limit: App.Limits.umbrella()\n"
+      }
+
+      doc = project(files, source_roots: ["board/lib"])
+
+      assert callers(doc, "App.Limits.max/0") == [{"remote", "App.(top)/0"}]
+      assert callers(doc, "App.Limits.umbrella/0") == [{"remote", "config/config.exs.(top)/0"}]
+      assert callers(doc, "App.Limits.shown/0") == [{"remote", "App.(top)/0"}]
+      assert callers(doc, "App.Limits.pad/1") == [{"remote", "App.(top)/0"}]
+      for id <- ~w(default/0 list/0 body/2), do: assert(callers(doc, "App.Made." <> id) == [{"remote", "App.(top)/0"}], id)
+      assert callers(doc, "App.Log.write/1") == [{"quoted", "App.watch/1"}]
+      assert [%{precision: "heuristic"}] = for(c <- doc.calls, c.kind == "quoted", c.to =~ "Log", do: c)
+      for id <- ~w(default/0 part/1), do: assert(callers(doc, "App.Quoted." <> id) == [{"quoted", "App.watch/1"}], id)
+      for f <- ~w(arg mod fun), do: assert([%{kind: "remote"}] = from(doc, "App.watch/1", f), f)
+      assert callers(doc, "App.Quoted.text/0") == [{"remote", "App.Docs.(top)/0"}]
+      assert callers(doc, "App.Quoted.shown/1") == [{"quoted", "App.Docs.(top)/0"}, {"quoted", "board/lib/app.ex.(top)/0"}]
+      assert [%{kind: "remote"}] = from(doc, "App.watch/1", "clean")
+      # A test's call doesn't rule out a possible one; a name only a test writes counts too.
+      assert callers(doc, "App.Tested.go/0") == [{"possible", "App.plan/0"}, {"remote", "board/test/app_test.exs.(top)/0"}]
+      assert callers(doc, "App.Tested.stop/0") == [{"possible", "App.plan/0"}, {"remote", "board/test/app_test.exs.(top)/0"}]
+      assert callers(doc, "App.Tested.noted/0") == [{"possible", "board/test/app_test.exs.(top)/0"}]
+      # What such a file defines stays out of the map, unless the settings list its folder.
+      assert for(m <- doc.modules, not String.starts_with?(m.file, "board/lib/"), do: m) == []
+      assert %{name: "scripts/all.exs.(top)", kind: "top"} = script = Enum.find(doc.functions, &(&1.file == "scripts/all.exs"))
+      refute script[:module] || script[:fingerprint]
+      assert for(f <- doc.functions, not String.starts_with?(f.file, "board/lib/"), uniq: true, do: f.kind) == ["top"]
+      listed = project(files, source_roots: ["board/lib", "board/test"])
+      assert listed.files == doc.files
+      assert callers(listed, "App.Tested.go/0") == [{"possible", "App.plan/0"}, {"remote", "AppTest.(top)/0"}]
+      assert callers(listed, "App.Tested.noted/0") == [{"possible", "AppTest.note/0"}]
+      assert callers(listed, "AppTest.note/0") == []
+      assert callers(doc, "App.Hook.attach/1") == [{"capture", "board/config/config.exs.(top)/0"}]
+      assert callers(doc, "App.Backfill.run/0") == [{"remote", "board/scripts/backfill.exs.(top)/0"}]
+      assert callers(doc, "App.Backfill.all/0") == [{"remote", "scripts/all.exs.(top)/0"}]
+      assert callers(doc, "App.Backfill.seed/0") == [{"remote", "board/priv/repo/seeds.exs.(top)/0"}]
+      # A type isn't a call, nor is a test's call on a value.
+      assert callers(doc, "App.Limits.unused/0") == []
+      assert callers(doc, "App.typed/1") == []
+
+      assert Map.new(doc.files, &{&1.path, &1.category}) == %{
+               "board/lib/app.ex" => "source",
+               "board/test/app_test.exs" => "test",
+               "board/config/config.exs" => "config",
+               "board/scripts/backfill.exs" => "script",
+               "board/priv/repo/seeds.exs" => "script",
+               "scripts/all.exs" => "script",
+               "config/config.exs" => "config"
+             }
+
+    end
+
+    test "callbacks have a caller; another public function of the module doesn't" do
+      doc =
+        extract("""
+        defmodule App.Rule do
+          @callback check(term, keyword) :: boolean
+          @callback pick(a) :: a when a: term
+          @callback fill(term) :: term
+          @macrocallback expand(term) :: Macro.t()
+        end
+        defmodule App.Even do
+          @behaviour App.Rule
+          def check(n, _opts), do: rem(n, 2) == 0
+          def pick(a), do: a
+          def fill(a, b \\\\ 1), do: {a, b}
+          defmacro expand(x), do: x
+          def helper(n), do: n
+        end
+        defmodule App.Auth do
+          @behaviour Plug
+          def call(conn, _), do: conn
+        end
+        defmodule App.Live do
+          use AppWeb, :live_view
+          def mount(_, _, s), do: {:ok, s}
+        end
+        defmodule App.Part do
+          use AppWeb, :live_component
+          def update(_, s), do: {:ok, s}
+        end
+        defmodule App.Job do
+          use Oban.Worker
+          def perform(_), do: :ok
+        end
+        defmodule App.AddItems do
+          use Ecto.Migration
+          def change, do: nil
+        end
+        defmodule Mix.Tasks.App.Sync do
+          use Mix.Task
+          def run(_), do: :ok
+        end
+        defmodule App.Broken do
+          defexception [:why]
+          def message(e), do: e.why
+        end
+        defmodule App.Room do
+          use AppWeb, :channel
+          @behaviour Phoenix.Channel
+          def join(_, _, s), do: {:ok, s}
+        end
+        defmodule App.State do
+          @behaviour :gen_statem
+          def callback_mode, do: :state_functions
+        end
+        defmodule App.Given do
+          def on_mount(_, _, _, s), do: {:cont, s}
+          def init(o), do: o
+          def call(c, _), do: c
+          def render(_, _), do: ""
+        end
+        defmodule App.Counter do
+          use GenServer
+          def init(n), do: {:ok, n}
+          def handle_info(_, n), do: {:noreply, n}
+          def reset(n), do: n
+        end
+        defmodule App.Marked do
+          @impl true
+          @doc "marked"
+          def one(x), do: x
+          def two(x), do: x
+          @impl false
+          def three(x), do: x
+          def __info(x), do: x
+        end
+        defmodule App.Money do
+          defstruct [:n]
+          defimpl String.Chars do
+            @impl true
+            def to_string(m), do: m.n
+            def again(m), do: m.n
+          end
+        end
+        defmodule App.Worker do
+          def start_link(_), do: :ok
+          def child_spec(_), do: %{}
+        end
+        defmodule App.Alone do
+          def start_link(_), do: :ok
+        end
+        defmodule App.Sup do
+          def children, do: [App.Counter, {App.Worker, []}, App.Given]
+        end
+        """)
+
+      called = fn id -> Enum.any?(callers(doc, id), &(elem(&1, 0) == "callback")) end
+
+      for id <- ~w(App.Even.check/2 App.Counter.init/1 App.Counter.handle_info/2 App.Marked.one/1
+                   String.Chars.App.Money.to_string/1 App.Worker.start_link/1 App.Worker.child_spec/1
+                   App.Even.pick/1 App.Even.fill/2 App.Even.expand/1 App.Auth.call/2 App.Live.mount/3 App.Part.update/2
+                   App.Job.perform/1 App.AddItems.change/0 App.State.callback_mode/0 Mix.Tasks.App.Sync.run/1 App.Broken.message/1 App.Room.join/3 App.Marked.__info/1
+                   App.Given.on_mount/4 App.Given.init/1 App.Given.call/2 App.Given.render/2
+                   String.Chars.App.Money.again/1),
+          do: assert(called.(id), id)
+
+      for id <- ~w(App.Even.helper/1 App.Counter.reset/1 App.Marked.two/1 App.Marked.three/1 App.Alone.start_link/1),
+          do: assert(callers(doc, id) == [], id)
+    end
+
+    test "router forms and module, function, arguments reach their functions" do
+      doc =
+        extract("""
+        defmodule ShopWeb.Router do
+          use Phoenix.Router
+          pipeline :browser do
+            plug :locale
+          end
+          scope "/", ShopWeb do
+            live "/cart", CartLive
+            resources "/items", ItemController do
+              resources "/parts", PartController, only: [:index], alias: Part do
+                get "/spec", SpecController, :show
+              end
+            end
+            match :*, "/any", AnyController, :all
+            get @path, AnyController, :one
+            forward "/api", Api
+          end
+          def locale(conn, _), do: conn
+        end
+        defmodule ShopWeb.CartLive do
+          def mount(_, _, s), do: {:ok, s}
+          def handle_params(_, _, s), do: {:noreply, s}
+          def render(a), do: a
+          def total(s), do: s
+          def title, do: "Cart"
+        end
+        defmodule ShopWeb.Hook do
+          def on_mount(_, _, _, socket), do: {:cont, socket.view.title()}
+        end
+        defmodule ShopWeb.Api do
+          def init(o), do: o
+          def call(conn, _), do: conn
+        end
+        defmodule ShopWeb.PartController, do: def index(conn, _), do: conn
+        defmodule ShopWeb.Part.SpecController, do: def show(conn, _), do: conn
+        defmodule ShopWeb.AnyController do
+          def all(conn, _), do: conn
+          def one(conn, _), do: conn
+        end
+        defmodule ShopWeb.ItemJSON do
+          def list(a), do: a
+        end
+        defmodule ShopWeb.ItemController do
+          plug :guard when action in [:index]
+          def guard(conn, _), do: conn
+          #{for a <- ~w(show new create edit update delete), do: "def #{a}(conn, _), do: conn\n  "}
+          def index(conn, _), do: conn |> put_status(200) |> render(:list, items: [])
+          def other(conn, _), do: render(conn, "old.html")
+        end
+        defmodule ShopWeb.ItemHTML do
+          def list(assigns), do: assigns
+          def old(assigns), do: assigns
+          def spare(assigns), do: assigns
+        end
+        defmodule Shop.Jobs do
+          def tick(a, extra), do: {a, extra}
+          def tick(), do: 1
+          def later(x), do: x
+          def spare(x), do: x
+          def pair, do: 1
+          def dyn, do: 1
+          def pairs(args), do: {{Shop.Jobs, :pair}, apply(Shop.Jobs, :dyn, args), [:again]}
+          def again(x), do: Task.async(__MODULE__, :again, [x])
+          def go(pid), do: {:timer.send_after(1, pid, {Shop.Jobs, :tick, [1]}), Task.async(__MODULE__, :later, [pid])}
+        end
+        defmodule Shop.Kit do
+          def view, do: quote(do: import(Shop.Jobs))
+          def html, do: 1
+          defmacro __using__(which), do: apply(__MODULE__, which, [])
+        end
+        defmodule Shop.Page do
+          use Shop.Kit, :view
+        end
+        """)
+
+      assert callers(doc, "ShopWeb.CartLive.mount/3") == [{"route", "ShopWeb.Router.(top)/0"}]
+      assert callers(doc, "ShopWeb.ItemController.index/2") == [{"route", "ShopWeb.Router.(top)/0"}]
+      for id <- ~w(CartLive.handle_params/3 CartLive.render/1 Api.init/1 Api.call/2 ItemController.show/2 ItemController.new/2
+                   ItemController.create/2 ItemController.edit/2 ItemController.update/2 ItemController.delete/2
+                   PartController.index/2 Part.SpecController.show/2 AnyController.all/2 AnyController.one/2),
+          do: assert(callers(doc, "ShopWeb." <> id) == [{"route", "ShopWeb.Router.(top)/0"}], id)
+
+      assert callers(doc, "ShopWeb.ItemController.guard/2") == [{"local", "ShopWeb.ItemController.(top)/0"}]
+      assert callers(doc, "ShopWeb.ItemJSON.list/1") == [{"mfa", "ShopWeb.ItemController.index/2"}]
+      assert callers(doc, "Shop.Jobs.pair/0") == [{"mfa", "Shop.Jobs.pairs/1"}]
+      assert callers(doc, "Shop.Jobs.dyn/0") == [{"mfa", "Shop.Jobs.pairs/1"}]
+      # Naming itself doesn't keep a function in use.
+      assert {"possible", "Shop.Jobs.pairs/1"} in callers(doc, "Shop.Jobs.again/1")
+      assert callers(doc, "ShopWeb.Router.locale/2") == [{"local", "ShopWeb.Router.(top)/0"}]
+      assert {"mfa", "Shop.Jobs.go/1"} in callers(doc, "Shop.Jobs.tick/2")
+      assert {"mfa", "Shop.Jobs.go/1"} in callers(doc, "Shop.Jobs.later/1")
+
+      # The router hands a LiveView to its hooks; a controller renders its view.
+      assert callers(doc, "ShopWeb.CartLive.title/0") == [{"possible", "ShopWeb.Hook.on_mount/4"}]
+      assert callers(doc, "ShopWeb.ItemHTML.list/1") == [{"mfa", "ShopWeb.ItemController.index/2"}]
+      assert callers(doc, "ShopWeb.ItemHTML.old/1") == [{"mfa", "ShopWeb.ItemController.other/2"}]
+      assert callers(doc, "Shop.Kit.view/0") == [{"mfa", "Shop.Page.(top)/0"}]
+      assert callers(doc, "Shop.Kit.html/0") == []
+
+      for id <- ~w(ShopWeb.CartLive.total/1 ShopWeb.ItemController.other/2 ShopWeb.ItemHTML.spare/1 Shop.Jobs.spare/1),
+          do: assert(callers(doc, id) == [], id)
+
+      # The tuple lists an argument, so it can't mean tick/0 for certain.
+      assert callers(doc, "Shop.Jobs.tick/0") == [{"possible", "Shop.Jobs.go/1"}]
+    end
+
+    test "a name written in a template may be called" do
+      doc =
+        project(
+          %{
+            "lib/shop.ex" => """
+            defmodule Shop.User do
+              def email(u), do: u
+              def spare(u), do: u
+            end
+            defmodule Shop.Load, do: def go(repo), do: repo.get(Shop.User)
+            defmodule ShopWeb.PageHTML do
+              embed_templates "page_html/*"
+            end
+            """,
+            "lib/page_html/home.html.heex" => "<p>\n<%= @form[:email] %></p>\n"
+          },
+          []
+        )
+
+      assert [%{to: "fixture:Shop.User.email/1", file: "lib/page_html/home.html.heex", line: 2}] = for(c <- doc.calls, c.kind == "possible", do: c)
+    end
+
+    test "a name called on a value, or written down for a module handed around, may be called" do
+      module = fn name, functions ->
+        "defmodule #{name} do\n" <> Enum.map_join(functions, &"  def #{&1}, do: 1\n") <> "end\n"
+      end
+
+      doc =
+        extract(
+          module.("App.Handed", ["words", "count(x)", "spare", "used", "listed", "wide(x, y \\\\ 1)"]) <>
+            module.("App.Kept", ["words", "used"]) <>
+            """
+            defmodule App.Table do
+              for mod <- [App.Handed], do: mod.listed()
+              defdelegate used, to: App.Kept
+              def kept, do: {%App.Kept{}, App.Kept.used()}
+            end
+            defmodule App.Runner do
+              def run(mod \\\\ App.Handed, n) do
+                spare = n
+                App.Handed.used()
+                {spare,
+                 apply(mod, :words, []), mod.count(n), mod.wide(n), :used}
+              end
+            end
+            """
+        )
+
+      possible = for c <- doc.calls, c.kind == "possible", do: {String.replace_prefix(c.to, "fixture:", ""), c.line, c.precision}
+
+      # App.Kept is never handed around, but `apply(mod, :words, [])` may name
+      # any module. Not spare/0 (only a variable has its name), not used/0 (it
+      # has a caller).
+      assert Enum.sort(possible) == [
+               {"App.Handed.count/1", 23, "candidate"},
+               {"App.Handed.listed/0", 14, "candidate"},
+               {"App.Handed.wide/2", 23, "candidate"},
+               {"App.Handed.words/0", 23, "candidate"},
+               {"App.Kept.words/0", 23, "candidate"}
+             ]
+    end
+
+    test "entrypoints name functions called from outside the code" do
+      doc =
+        project(
+          %{
+            "lib/release.ex" => """
+            defmodule App.Release do
+              def migrate, do: 1
+              def rollback(repo, version \\\\ 0), do: {repo, version}
+              defp hidden, do: 1
+            end
+            defmodule App.Release.Extra do
+              def migrate, do: 1
+              def metrics, do: 1
+              def spare, do: 1
+              def undo(repo, version \\\\ 0), do: {repo, version}
+              def tidy_all, do: 1
+            end
+            """,
+            "test/release_test.exs" => "App.Release.Extra.spare()\n"
+          },
+          entrypoints: ["App.Release.*", "App.Release.Extra.metrics/0", "App.Release.Extra.migrate", "App.Release.Extra.undo/1", "App.Release.Extra.tidy*", "App.Release.gone", "App.Release.migrate/3"]
+        )
+
+      entered = for c <- doc.calls, c.kind == "entry", do: String.replace_prefix(c.to, "fixture:App.Release.", "")
+      assert Enum.sort(entered) == ["Extra.metrics/0", "Extra.migrate/0", "Extra.tidy_all/0", "Extra.undo/2", "migrate/0", "rollback/2"]
+      assert callers(doc, "App.Release.Extra.spare/0") == [{"remote", "test/release_test.exs.(top)/0"}]
+
+      assert for(n <- doc.notes, n.kind == "entrypoint_not_found", do: n.message) == [
+               "entrypoints: App.Release.gone matches no function",
+               "entrypoints: App.Release.migrate/3 matches no function"
+             ]
+    end
+
+    test "a function a library's `use` may call isn't sure to be unused" do
+      doc =
+        extract("""
+        defmodule App.Scrubber do
+          use HtmlSanitizeEx
+          def scrub_attribute("mark", {"data-color", v}), do: {"data-color", v}
+        end
+        defmodule App.Cents do
+          @behaviour Ecto.Type
+          def cast(v), do: {:ok, v}
+          def used(v), do: v
+        end
+        defmodule App.Helper, do: defmacro __using__(_), do: nil
+        defmodule App.PageController do
+          use Phoenix.Controller
+          def action(conn, _), do: App.Cents.used(conn)
+          def spare(conn), do: conn
+        end
+        defmodule App.Item do
+          use App.Schema
+          use App.Helper
+          use Bitwise
+          def spare(i), do: i
+          def changeset(i, _), do: i
+          def changeset(i), do: i
+          has_many :lines, App.Line, defaults: :fill
+          def fill(l, _), do: l
+        end
+        defmodule App.Schema do
+          defmacro __using__(_) do
+            quote do
+              use Ecto.Schema
+              def saved, do: {__MODULE__.stamp(), local(1), known(1)}
+            end
+          end
+          def known(x), do: x
+        end
+        defmodule App.Order do
+          use App.Schema
+          def stamp, do: 1
+          def local(x), do: x
+          def known(x), do: x
+        end
+        defmodule App.Jobs.Sync do
+          def run(x), do: x
+          def run, do: 1
+          def sync(x), do: x
+          def label, do: 1
+          def other(x), do: x
+        end
+        defmodule App.Pick do
+          def go(name) do
+            mod = Module.concat(App.Jobs, name)
+            {mod.run(1), apply(mod, :sync, [1]), [:other]}
+          end
+        end
+        """)
+
+      possible = for c <- doc.calls, c.kind == "possible", do: String.replace_prefix(c.to, "fixture:App.", "")
+      assert Enum.sort(possible -- ~w(Scrubber.scrub_attribute/2 Cents.cast/1)) ==
+               ~w(Item.changeset/2 Item.fill/2 Jobs.Sync.run/1 Jobs.Sync.sync/1 Order.local/1 Order.stamp/0)
+
+      assert callers(doc, "App.Scrubber.scrub_attribute/2") == [{"possible", "App.Scrubber.(top)/0"}]
+      assert %{line: 2} = Enum.find(doc.calls, &(&1.kind == "possible" and &1.to =~ "scrub_attribute"))
+      assert callers(doc, "App.Cents.cast/1") == [{"possible", "App.Cents.(top)/0"}]
+      # Called in a function body, so no guess is added.
+      assert callers(doc, "App.Cents.used/1") == []
+      assert callers(doc, "App.PageController.action/2") == [{"callback", "App.PageController.(top)/0"}]
+      assert callers(doc, "App.PageController.spare/1") == []
+      assert callers(doc, "App.Item.spare/1") == []
+    end
+  end
 end

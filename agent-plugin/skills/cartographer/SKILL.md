@@ -28,6 +28,7 @@ Answer from the map first; read source only where the map points.
 | How does A reach B? | `map_path` | `path` |
 | Table columns, keys, code mentioning it | `map_table` | `table` |
 | A subsystem's modules, tables, docs | `map_context` | `context` |
+| What does nobody call? | `map_uncalled` | `uncalled` |
 | Is the map current? | `map_status` | `status` |
 | Diagram for an issue/PR | `map_embed` | `embed`, `mermaid` |
 
@@ -58,6 +59,23 @@ lists with `limit`/`offset`.
   runtime, and HTTP requests whose path the extractors couldn't read. An
   empty caller list is not proof that nothing calls X; say so when it
   matters. Details: `references/precision.md`.
+
+## Code nobody calls
+
+`map_uncalled` groups public Elixir functions and Go functions without a
+real caller (`kinds`; the last two only when named):
+
+- `dead`: nobody calls it.
+- `check`: only a call at runtime may reach it, and perhaps tests; read the
+  line the row cites.
+- `test-only`: only tests call it.
+- `island`: only unused code, or code only tests call, calls it.
+- `same-module`, `same-context`: only its own module or context calls it, so
+  it could be less public.
+
+Show the user the list. Never delete, or make private, a function because
+of it without the user's word: a person, a console or a release script may
+call it. Those belong in `entrypoints` in `.cartographer/repo.toml`.
 
 ## Delegating
 

@@ -136,19 +136,39 @@ func (c *conv) goName(f *fn) error {
 		return errors.New("no declaration at the definition")
 	}
 	f.f.Arity = min(goArity(ft), facts.MaxArity)
-	dir := c.goPackageDir(f.d, g)
 	owner := ""
 	if s := c.symbol(f.sym); s != nil && len(s.Descriptors) >= 2 {
 		if p := s.Descriptors[len(s.Descriptors)-2]; p.Suffix == scipb.Descriptor_Type {
 			owner = p.Name + "."
 		}
 	}
-	prefix := dir + "."
-	if dir == "./" { // the module root package
-		prefix = dir
-	}
-	f.f.ID = fmt.Sprintf("%s%s%s/%d", prefix, owner, f.f.Name, f.f.Arity)
+	f.f.ID = fmt.Sprintf("%s%s%s/%d", c.goKey(f, g), owner, f.f.Name, f.f.Arity)
+	return nil
+}
+
+// goKey sets a Go function's module and returns what its id starts with.
+func (c *conv) goKey(f *fn, g *goFile) string {
+	dir := c.goPackageDir(f.d, g)
 	f.key = moduleKey{id: dir, name: dir, namespace: goNamespace(dir)}
+	if dir == "./" { // the module root package
+		return dir
+	}
+	return dir + "."
+}
+
+// goTop sets the id of a file's package-level code: <package dir>.(top)/0,
+// or <package dir>.(top)[test]/0 in a package's own test files, so that a
+// function only tests refer to doesn't look used by the package.
+func (c *conv) goTop(f *fn) error {
+	g, err := c.goFile(f.d)
+	if err != nil {
+		return err
+	}
+	f.f.ID = c.goKey(f, g) + f.f.Name
+	if f.d.test && !strings.HasSuffix(f.key.id, "[test]") {
+		f.f.ID += "[test]"
+	}
+	f.f.ID += "/0"
 	return nil
 }
 

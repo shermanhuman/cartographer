@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -363,16 +364,11 @@ func (c *conv) rustName(f *fn) error {
 	if s == nil {
 		return errors.New("unparsable symbol")
 	}
-	key, t := c.targetKey(f.sym)
-	if t == 0 {
-		return fmt.Errorf("no crate target in %q", f.sym)
+	ds, err := c.rustKey(f)
+	if err != nil {
+		return err
 	}
-	ds := s.Descriptors[t : len(s.Descriptors)-1]
-	var mods []string
-	for len(ds) > 0 && ds[0].Suffix == scipb.Descriptor_Namespace {
-		mods = append(mods, ds[0].Name)
-		ds = ds[1:]
-	}
+	ds = ds[:len(ds)-1]
 	var owner []string
 	for i := 0; i < len(ds); i++ {
 		switch d := ds[i]; {
@@ -404,12 +400,6 @@ func (c *conv) rustName(f *fn) error {
 		return err
 	}
 	f.f.Arity = min(arity, facts.MaxArity)
-	crate := c.rust.crateDir(key, f.d.path, strings.HasSuffix(key, " lib/"))
-	mod := crate
-	if len(mods) > 0 {
-		mod += "::" + strings.Join(mods, "::")
-	}
-	f.key = moduleKey{id: mod, name: mod, namespace: append([]string{crate}, mods...)}
 	if len(owner) > 0 {
 		o := strings.Join(owner, ".")
 		f.key.id += "." + o
@@ -420,12 +410,69 @@ func (c *conv) rustName(f *fn) error {
 	if reTestFn.MatchString(string(f.d.src[f.body.start:f.name.start])) || cfgTest(string(f.d.src[f.body.start:f.name.start])) {
 		f.f.Test = true
 	}
+	return nil
+}
+
+// rustKey sets the module f's symbol is in, and f's test mark when that
+// module is a test one. It returns the symbol's descriptors after the module.
+func (c *conv) rustKey(f *fn) ([]*scipb.Descriptor, error) {
+	key, t := c.targetKey(f.sym)
+	if t == 0 {
+		return nil, fmt.Errorf("no crate target in %q", f.sym)
+	}
+	ds := c.symbol(f.sym).Descriptors[t:]
+	var mods []string
+	for len(ds) > 0 && ds[0].Suffix == scipb.Descriptor_Namespace {
+		mods = append(mods, ds[0].Name)
+		ds = ds[1:]
+	}
+	crate := c.rust.crateDir(key, f.d.path, strings.HasSuffix(key, " lib/"))
+	mod := crate
+	if len(mods) > 0 {
+		mod += "::" + strings.Join(mods, "::")
+	}
+	f.key = moduleKey{id: mod, name: mod, namespace: append([]string{crate}, mods...)}
 	for _, m := range c.rust.testMods {
 		if strings.HasPrefix(f.sym, m) {
 			f.f.Test = true
 		}
 	}
+	return ds, nil
+}
+
+// rustTop sets the id of the module-level code at off, <module>.(top)/0, by
+// the innermost module defined around it.
+func (c *conv) rustTop(f *fn, off int) error {
+	var best span
+	for _, o := range f.d.d.Occurrences {
+		r, ok := o.EnclosingSourceRange()
+		if !ok || !scipb.SymbolRole_Definition.Matches(o) || !strings.HasSuffix(o.Symbol, "/") {
+			continue
+		}
+		sp := span{f.d.offset(r.Start), f.d.offset(r.End)}
+		if sp.contains(off) && (f.sym == "" || sp.end-sp.start < best.end-best.start) {
+			f.sym, best = c.normalize(o.Symbol), sp
+		}
+	}
+	if _, err := c.rustKey(f); err != nil {
+		return err
+	}
+	f.f.ID = f.key.id + "." + f.f.Name + "/0"
 	return nil
+}
+
+// inUse says whether off is in a use item: an import, not a use of what it
+// names.
+func (d *doc) inUse(off int) bool {
+	d.scan()
+	return slices.ContainsFunc(d.uses, func(u span) bool { return u.contains(off) })
+}
+
+func (d *doc) scan() {
+	if !d.scanned {
+		d.scanned = true
+		d.blocks, d.uses = rustBlocks(d.src)
+	}
 }
 
 var reFnName = regexp.MustCompile(`\bfn\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*`)
@@ -540,9 +587,7 @@ func (c *conv) fnPkg(n string) bool {
 // a::Service for X<T>: a's), or "".
 func (c *conv) implTrait(f *fn) string {
 	d := f.d
-	if d.blocks == nil {
-		d.blocks = rustBlocks(d.src)
-	}
+	d.scan()
 	var head, open = -1, -1
 	for _, b := range d.blocks { // innermost: the last opened that holds f
 		if b.open < f.name.start && f.name.start < b.close {
@@ -652,10 +697,12 @@ func implTraitSpan(src []byte, head, open int) (start, end int, ok bool) {
 // previous ; or } at its depth), its { and its }.
 type rblock struct{ head, open, close int }
 
-// rustBlocks lists src's {} blocks, skipping comments, strings, raw
-// strings and char literals.
-func rustBlocks(src []byte) []rblock {
+// rustBlocks lists src's {} blocks and its use items (up to their ;),
+// skipping comments, strings, raw strings and char literals.
+func rustBlocks(src []byte) ([]rblock, []span) {
 	var out []rblock
+	var uses []span
+	use := -1 // the start of the use item i is in
 	var stack []int
 	heads := []int{0}
 	for i := 0; i < len(src); {
@@ -701,7 +748,12 @@ func rustBlocks(src []byte) []rblock {
 			for j < len(src) && isIdent(src[j]) {
 				j++
 			}
-			if w := string(src[i:j]); (w == "r" || w == "br") && j < len(src) && (src[j] == '"' || src[j] == '#') {
+			w := string(src[i:j])
+			// Not the raw identifier r#use, nor the bound impl Fn() + use<'a>.
+			if w == "use" && use < 0 && (i == 0 || src[i-1] != '#') && !bytes.HasPrefix(bytes.TrimSpace(src[j:]), []byte("<")) {
+				use = i
+			}
+			if (w == "r" || w == "br") && j < len(src) && (src[j] == '"' || src[j] == '#') {
 				k := j
 				for k < len(src) && src[k] == '#' {
 					k++
@@ -709,7 +761,7 @@ func rustBlocks(src []byte) []rblock {
 				if k < len(src) && src[k] == '"' {
 					end := strings.Index(string(src[k+1:]), "\""+strings.Repeat("#", k-j))
 					if end < 0 {
-						return out
+						return out, uses
 					}
 					j = k + 1 + end + 1 + (k - j)
 				}
@@ -729,13 +781,17 @@ func rustBlocks(src []byte) []rblock {
 			heads[len(heads)-1] = i + 1
 			i++
 		case b == ';':
+			if use >= 0 {
+				uses = append(uses, span{use, i})
+				use = -1
+			}
 			heads[len(heads)-1] = i + 1
 			i++
 		default:
 			i++
 		}
 	}
-	return out
+	return out, uses
 }
 
 var rustKeywords = map[string]bool{

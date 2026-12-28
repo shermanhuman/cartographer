@@ -7,9 +7,9 @@ defmodule Cartographer.ElixirFacts do
   See docs/facts-format.md.
   """
 
-  alias Cartographer.{ElixirDeps, ElixirHTTP, ElixirSource}
+  alias Cartographer.{ElixirCallers, ElixirDeps, ElixirHTTP, ElixirSource}
 
-  @version "0.7.0"
+  @version "0.8.0"
   @public ~w(def defmacro defdelegate defguard)
   # defguard defines a macro; defdelegate a function.
   @macro_kinds ~w(defmacro defmacrop defguard defguardp)
@@ -22,7 +22,9 @@ defmodule Cartographer.ElixirFacts do
 
   @doc """
   Options: `:repo`, `:root` (required), `:revision`, `:source_roots`
-  (default `["lib"]`), `:ref_roots` (default lib, priv/repo/migrations,
+  (default `["lib"]`; `test`, `config`, `priv/repo` and `scripts` beside a
+  `lib` are read too), `:entrypoints` (functions called from outside the
+  code: `Mod.fun`, `Mod.fun/2`, `Mod.*`), `:ref_roots` (default lib, priv/repo/migrations,
   scripts) and `:schema_facts` (path of a schema facts document; enables
   `table_refs`).
   """
@@ -36,15 +38,27 @@ defmodule Cartographer.ElixirFacts do
     repo = Keyword.fetch!(opts, :repo)
     root = opts |> Keyword.fetch!(:root) |> Path.expand()
     source_roots = Keyword.get(opts, :source_roots) || ["lib"]
+    apps = for r <- source_roots, Path.basename(r) == "lib", do: Path.dirname(r)
     ref_roots = Keyword.get(opts, :ref_roots) || ["lib", "priv/repo/migrations", "scripts"]
 
     {sources, skipped} = list_files(root, source_roots, ~w(.ex .exs))
     {heex_files, _} = list_files(root, source_roots, ~w(.heex))
-    helpers = use_helpers(root, sources)
-    parse = fn acc, text, rel -> ElixirSource.parse(acc, text, rel, repo, helpers: helpers) end
+    # Read only for the calls in them; what they define stays out of the map.
+    {beside, _} = list_files(root, beside_lib(root, apps), ~w(.ex .exs))
+    beside = beside -- sources
+    # Evidence for library calls (map-coverage-2): nil hex_cache reads no
+    # dependency source, only the runtime. Read first, while there is little
+    # in memory to collect around.
+    ev = ElixirDeps.load(root, sources ++ heex_files, opts[:hex_cache])
+    helpers = use_helpers(root, sources ++ beside)
+    calls_only = MapSet.new(beside)
+
+    parse = fn acc, text, rel ->
+      ElixirSource.parse(acc, text, rel, repo, helpers: helpers, calls_only: MapSet.member?(calls_only, rel))
+    end
 
     parsed =
-      Enum.reduce(sources, ElixirSource.new(), fn rel, acc ->
+      Enum.reduce(sources ++ beside, ElixirSource.new(), fn rel, acc ->
         case File.read(Path.join(root, rel)) do
           {:ok, text} ->
             if String.valid?(text) do
@@ -79,13 +93,21 @@ defmodule Cartographer.ElixirFacts do
 
     {modules, module_notes} = modules(parsed.modules, repo)
     {functions, clauses, function_notes} = functions(parsed.clauses, repo)
-    # Evidence for library calls (map-coverage-2): nil hex_cache reads no
-    # dependency source, only the runtime.
-    ev = ElixirDeps.load(root, sources ++ heex_files, opts[:hex_cache])
     {calls, classified, defined, marked} = calls(parsed, functions, helpers, ev)
     {routes, route_notes} = routes(parsed.routes, functions, repo)
     {http_refs, http_skipped} = ElixirHTTP.refs(parsed.clauses, classified, functions, parsed.attrs)
     browser = events(parsed, classified, functions, repo)
+
+    {more_calls, tops, entry_notes} =
+      ElixirCallers.calls(parsed, %{
+        modules: modules,
+        functions: functions,
+        outside: outside(parsed.outside, defined),
+        called: called(classified, routes, browser.events),
+        entrypoints: Keyword.get(opts, :entrypoints) || [],
+        root: root,
+        test?: &(category(&1, apps) == "test")
+      })
 
     stats =
       marked
@@ -104,13 +126,13 @@ defmodule Cartographer.ElixirFacts do
       end
 
     files =
-      (sources ++ heex_files ++ ref_files)
+      (sources ++ beside ++ heex_files ++ ref_files)
       |> Enum.uniq()
       |> Enum.sort()
-      |> Enum.map(&file_entry/1)
+      |> Enum.map(&%{path: &1, language: language(&1), category: category(&1, apps)})
 
     notes =
-      (parsed.notes ++ skipped ++ module_notes ++ function_notes ++ ref_notes ++ route_notes ++ ev.notes)
+      (parsed.notes ++ skipped ++ module_notes ++ function_notes ++ ref_notes ++ route_notes ++ entry_notes ++ ev.notes)
       |> Enum.uniq()
       |> Enum.sort_by(&{&1[:file] || "", &1.kind, &1.message})
 
@@ -121,8 +143,8 @@ defmodule Cartographer.ElixirFacts do
       revision: opts[:revision],
       files: files,
       modules: modules,
-      functions: functions,
-      calls: calls,
+      functions: functions ++ tops,
+      calls: calls ++ more_calls,
       table_refs: refs,
       notes: notes,
       routes: if(routes != [], do: routes),
@@ -270,8 +292,14 @@ defmodule Cartographer.ElixirFacts do
     end)
   end
 
-  defp file_entry(path) do
-    %{path: path, language: language(path), category: category(path)}
+  # The folders beside a `lib` whose code calls the app too.
+  defp beside_lib(root, apps) do
+    beside =
+      for app <- apps, folder <- ~w(test config priv/repo scripts), do: if(app == ".", do: folder, else: Path.join(app, folder))
+
+    # The repository's own configuration (an umbrella's) and scripts may
+    # call an application in a subfolder.
+    for path <- beside ++ if(apps == [], do: [], else: ["config", "scripts"]), path_type(root, path) == :directory, do: path
   end
 
   defp language(path) do
@@ -284,13 +312,18 @@ defmodule Cartographer.ElixirFacts do
     end
   end
 
-  defp category(path) do
-    cond do
-      String.starts_with?(path, "test/") -> "test"
-      String.starts_with?(path, "priv/repo/migrations/") -> "migration"
-      String.starts_with?(path, "scripts/") -> "script"
-      true -> "source"
-    end
+  # By the folder in the repository, or in the app (an `apps` entry).
+  defp category(path, apps) do
+    Enum.find_value(["." | apps], "source", fn app ->
+      case if(app == ".", do: path, else: String.replace_prefix(path, app <> "/", "")) do
+        "test/" <> _ -> "test"
+        "config/" <> _ -> "config"
+        "priv/repo/migrations/" <> _ -> "migration"
+        "priv/repo/" <> _ -> "script"
+        "scripts/" <> _ -> "script"
+        _ -> nil
+      end
+    end)
   end
 
   # --- modules and functions -------------------------------------------------
@@ -437,6 +470,24 @@ defmodule Cartographer.ElixirFacts do
     # The facts document has no field for the outcome: stats read `ext`
     # here, and the emitted calls leave it out.
     {Enum.map(calls, &Map.delete(&1, :ext)), classified, defined, calls}
+  end
+
+  # The functions a call reaches, with the file of each call.
+  defp called(classified, routes, events) do
+    calls = for c <- classified, c.target_module, do: {{c.target_module, c.name, c.arity}, c.file}
+    handled = for r <- routes, r[:handler], do: {r.handler, r.file}
+    sent = for e <- events, to <- e[:to] || [], do: {to, e.file}
+    calls ++ handled ++ sent
+  end
+
+  # Module-level and quoted calls that name a function of this repository.
+  # The rest is a library's business and mostly macros (`field`, `test`):
+  # dropped here, before the library analysis.
+  defp outside(raw, defined) do
+    for c <- raw,
+        {module, kind} = classify(c, defined),
+        module != nil and defined?(defined, module, c.name, c.arity, false),
+        do: %{c | module: module, kind: if(c.quoted, do: "quoted", else: kind)}
   end
 
   # What the external rules need, worked out once per repo.
@@ -818,6 +869,8 @@ defmodule Cartographer.ElixirFacts do
   defp use_helpers(root, sources) do
     Enum.reduce(sources, %{}, fn rel, acc ->
       with {:ok, text} <- File.read(Path.join(root, rel)),
+           # A helper is a quote or a __using__: few files have either.
+           true <- String.contains?(text, ["quote", "__using__"]),
            true <- String.valid?(text),
            {:ok, ast} <-
              (try do
@@ -906,7 +959,10 @@ defmodule Cartographer.ElixirFacts do
             file: rel,
             repo: repo,
             caller: fid,
-            helpers: helpers
+            helpers: helpers,
+            calls_only: false,
+            quoted: false,
+            impl: false
           }
 
           ElixirSource.template(acc, env, text, 1)

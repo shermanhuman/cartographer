@@ -56,6 +56,12 @@ Queries (token-budgeted, ranked; --format json prints the rendered lines as
   path <a> <b>                shortest call chain
   table <name>                columns, keys and code that mentions a table
   context <name>              a module cluster: modules, tables, docs
+  uncalled [--repo NAME] [--context NAME] [--kind GROUP,...] [--max N]
+                              public Elixir functions and Go functions without a real
+                              caller. Groups: dead, check (a runtime call may reach it),
+                              test-only, island (only unused code calls it), same-module,
+                              same-context; the last two are listed only by --kind.
+                              --max exits 1 when the groups named (default dead) hold more
 
 Sharing (GitHub Markdown, PDF, SVG):
   mermaid <ref> [--depth N] [--max N]  Mermaid call graph (≤40 nodes)
@@ -244,7 +250,7 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.local, "local", false, "snapshot each checkout at its HEAD, located like freshness (siblings, [checkouts]); no fetch, no token")
 	fs.BoolVar(&c.background, "background", false, "with --local: an automatic rebuild; output goes to the workspace's rebuild log in the data dir")
 	fs.Var(&c.refs, "ref", "repo=revision to snapshot instead of the configured ref (repeatable)")
-	fs.IntVar(&c.max, "max", 0, "max diagram nodes (mermaid, embed; default 40)")
+	fs.IntVar(&c.max, "max", -1, "mermaid, embed: max diagram nodes (default 40); uncalled: exit 1 above this many")
 	fs.IntVar(&c.port, "port", server.DefaultPort, "serve: port on 127.0.0.1")
 	fs.BoolVar(&c.open, "open", false, "serve: open the browser")
 	fs.BoolVar(&c.pdf, "pdf", false, "export: write a PDF")
@@ -252,12 +258,12 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.page, "page", false, "export: whole page (default)")
 	fs.BoolVar(&c.snippet, "snippet", false, "export: only the graph and details panel")
 	fs.StringVar(&c.around, "around", "", "export: entity to center on")
-	fs.StringVar(&c.context, "context", "", "export: context to show")
+	fs.StringVar(&c.context, "context", "", "export: context to show; uncalled: only this context or module")
 	fs.StringVar(&c.table, "table", "", "export: table to show")
 	fs.StringVar(&c.annotation, "annotation", "", "export: annotation (journey, investigation, note) to show")
 	fs.StringVar(&c.outFile, "o", "", "export: output file")
 	fs.StringVar(&c.lang, "lang", "", "extract: go or rust")
-	fs.StringVar(&c.repo, "repo", "", "extract: repository name (the id prefix)")
+	fs.StringVar(&c.repo, "repo", "", "extract: repository name (the id prefix); uncalled: only this repository")
 	fs.StringVar(&c.root, "root", ".", "extract: repository root")
 	fs.StringVar(&c.revision, "revision", "", "extract: revision the root is at")
 	fs.BoolVar(&c.rustBuildScripts, "rust-build-scripts", true, "extract: run Rust build scripts and proc macros")
@@ -267,7 +273,7 @@ func flags(name string, c *common) *flag.FlagSet {
 	fs.BoolVar(&c.head, "head", false, "refresh: build the working copies as they are (with --from and its own --db)")
 	fs.Var(fromFlag{&c.froms, &c.from}, "from", "refresh --head: a member checkout of the project to build; explain todo/list: a repo worktree whose explanation files count as written (repeatable)")
 	fs.StringVar(&c.to, "to", "", "explain add: the repo worktree to write the explanation files into")
-	fs.StringVar(&c.kind, "kind", "", "explain todo: summary, entry, area, tour, domain or overview (comma-separated; default all)")
+	fs.StringVar(&c.kind, "kind", "", "explain todo: summary, entry, area, tour, domain or overview; uncalled: groups to list (comma-separated)")
 	fs.IntVar(&c.batch, "batch", 20, "explain todo: items per batch")
 	fs.StringVar(&c.model, "model", "", "explain add: the model that wrote the explanations (generated.model)")
 	fs.StringVar(&c.projectName, "project", "", "project init: the project the repo belongs to")
@@ -755,6 +761,22 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		return err
 	case "export":
 		return exportCmd(ctx, w, s, q, &c)
+	case "uncalled":
+		o := query.UncalledOptions{Repo: c.repo, Context: c.context, Limit: c.limit, Offset: c.offset}
+		if c.kind != "" {
+			o.Kinds = strings.Split(c.kind, ",")
+		}
+		d, n, err := q.Uncalled(ctx, o)
+		if err != nil {
+			return err
+		}
+		if err := write(w, d, c.format, c.budget); err != nil {
+			return err
+		}
+		if c.max >= 0 && n > c.max {
+			return fmt.Errorf("uncalled: %d functions, more than --max %d", n, c.max)
+		}
+		return nil
 	}
 	// status lists the repos itself, then the advice (q.Notes) last.
 	notes := q.Notes

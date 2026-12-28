@@ -59,6 +59,8 @@ defmodule Cartographer.ElixirSource do
     :try
   ]
   @special_forms Kernel.SpecialForms.__info__(:macros)
+  # Module attributes that hold types, not code.
+  @type_attrs [:spec, :type, :typep, :opaque, :callback, :macrocallback, :doc, :moduledoc, :typedoc]
 
   # Stop parsing when the VM's atom table is this full. The encoder keeps
   # parsing from interning source names, so this is a backstop only.
@@ -99,7 +101,18 @@ defmodule Cartographer.ElixirSource do
       quoted_defs: [],
       module_envs: [],
       embeds: [],
-      attrs: []
+      attrs: [],
+      # What Cartographer.ElixirCallers reads: calls in module-level code and
+      # in quotes, modules used as a value, atoms by the function that names
+      # them, `Mod, :fun` pairs, and what marks a framework's callbacks.
+      outside: [],
+      values: [],
+      names: [],
+      mfas: [],
+      routed: [],
+      impls: [],
+      behaviours: [],
+      callbacks: []
     }
 
   # Req functions that send a request; their URL-or-options arguments are
@@ -122,11 +135,11 @@ defmodule Cartographer.ElixirSource do
         "not parsed: the atom table is past its budget (#{budget} of #{:erlang.system_info(:atom_limit)})"
       )
     else
-      parse_source(acc, source, relative, repo, Keyword.get(opts, :helpers, %{}))
+      parse_source(acc, source, relative, repo, Keyword.get(opts, :helpers, %{}), opts[:calls_only] == true)
     end
   end
 
-  defp parse_source(acc, source, relative, repo, helpers) do
+  defp parse_source(acc, source, relative, repo, helpers, calls_only) do
     env = %{
       module: nil,
       aliases: %{},
@@ -137,7 +150,12 @@ defmodule Cartographer.ElixirSource do
       file: relative,
       repo: repo,
       caller: nil,
-      helpers: helpers
+      helpers: helpers,
+      # A file read only for its calls: they all come from the file itself.
+      calls_only: calls_only,
+      # Inside a quote, and after an @impl (`:all` in a defimpl).
+      quoted: false,
+      impl: false
     }
 
     result =
@@ -156,7 +174,8 @@ defmodule Cartographer.ElixirSource do
     case result do
       {:ok, ast} ->
         {_, file_acc} = walk(ast, env, new())
-        merge(acc, prune_http(file_acc))
+        file_acc = %{file_acc | names: Enum.uniq(file_acc.names), values: Enum.uniq(file_acc.values)}
+        merge(acc, if(calls_only, do: Map.take(file_acc, [:outside, :values, :names, :mfas]), else: prune_http(file_acc)))
 
       {:error, reason} ->
         note(acc, "parse_error", relative, parse_message(reason))
@@ -242,9 +261,40 @@ defmodule Cartographer.ElixirSource do
   # Sequential module forms establish lexical aliases/imports. Generic AST
   # descent must not discard this environment between sibling expressions.
   defp walk({:__block__, _, forms}, env, acc), do: walk(forms, env, acc)
-  # Quoted code is data, not an executed call edge; macro expansion is outside
-  # this source-only inventory. Do not invent runtime edges from templates.
-  defp walk({:quote, _, _}, env, acc), do: {env, acc}
+
+  # Quoted code runs where the macro is used, so its calls are kept apart
+  # (`call/8`) and it defines nothing here. What it unquotes runs now.
+  defp walk({:quote, _, args}, env, acc) when is_list(args) do
+    {_, acc} = walk(args, %{env | quoted: true}, acc)
+    {env, acc}
+  end
+
+  defp walk({kind, _, [expr]}, %{quoted: true} = env, acc) when kind in [:unquote, :unquote_splicing] do
+    {_, acc} = walk(expr, %{env | quoted: false}, acc)
+    {env, acc}
+  end
+
+  defp walk({kind, _, [head | rest]}, %{quoted: true} = env, acc) when kind in @defs do
+    {_, acc} = walk([head_code(head), rest], env, acc)
+    {env, acc}
+  end
+
+  defp walk({kind, _, [_ | rest]}, %{quoted: true} = env, acc)
+       when kind in [:defmodule, :defprotocol, :defimpl, :use, :schema, :embed_templates] do
+    {_, acc} = walk(rest, env, acc)
+    {env, acc}
+  end
+
+  # A quoted template's events are the using module's; its calls are kept.
+  defp walk({:sigil_H, meta, [{:<<>>, _, [text]}, _]}, %{quoted: true} = env, acc) when is_binary(text) do
+    t = template(new(), %{env | caller: from(env)}, text, line(meta))
+    {env, Enum.reduce([:outside, :names, :values, :mfas], acc, &%{&2 | &1 => t[&1] ++ &2[&1]})}
+  end
+
+  defp walk({:@, _, [{attr, _, [value]}]}, %{quoted: true} = env, acc) when attr not in @type_attrs do
+    {_, acc} = walk(value, env, acc)
+    {env, acc}
+  end
 
   # Block keywords are sibling lexical scopes. Aliases introduced in `do`
   # must not change resolution in `else`, `rescue`, `catch`, or `after`.
@@ -283,7 +333,7 @@ defmodule Cartographer.ElixirSource do
           env
       end
 
-    next = %{outer | module: module, caller: nil}
+    next = %{outer | module: module, caller: nil, impl: false}
 
     acc = %{
       acc
@@ -360,9 +410,12 @@ defmodule Cartographer.ElixirSource do
             | modules: [%{name: module, file: env.file, line: line(meta)} | acc.modules]
           }
 
-          {_, acc} = walk([do: opts[:do]], %{env | module: module, caller: nil}, acc)
+          {_, acc} = walk([do: opts[:do]], %{env | module: module, caller: nil, impl: :all}, acc)
           acc
         else
+          # It defines nothing here, like quoted code; what it calls is called.
+          {_, acc} = walk([do: opts[:do]], %{env | quoted: true}, acc)
+
           note(
             acc,
             "dynamic_definition",
@@ -387,14 +440,16 @@ defmodule Cartographer.ElixirSource do
   # aliases and the functions it defines), up to three levels through
   # helpers and nested uses, as Phoenix's `html_helpers`, so template
   # components resolve per app.
-  defp walk({:use, _, [mod | rest]}, %{module: m, caller: nil} = env, acc) when m != nil do
+  defp walk({:use, meta, [mod | rest]}, %{module: m, caller: nil} = env, acc) when m != nil do
     kind =
       case rest do
         [k | _] when ident?(k) -> str(k)
         _ -> nil
       end
 
-    expand_use(name(mod, env), kind, env, acc, 0, option_aliases(rest, env))
+    # `use App, :controller` runs App.controller/0.
+    {_, acc} = walk(rest, env, mfas(acc, env, [mod | rest]))
+    expand_use(name(mod, env), kind, Map.put(env, :use_line, line(meta)), acc, 0, option_aliases(rest, env))
   end
 
   defp walk({:embed_templates, meta, [pattern | rest]}, %{module: m, caller: nil} = env, acc)
@@ -421,6 +476,35 @@ defmodule Cartographer.ElixirSource do
          ]
      }}
   end
+
+  # In a defimpl every function is one, marked or not.
+  defp walk({:@, _, [{:impl, _, [_]}]}, %{impl: :all} = env, acc), do: {env, acc}
+  defp walk({:@, _, [{:impl, _, [value]}]}, env, acc), do: {%{env | impl: value != false}, acc}
+
+  defp walk({:defexception, meta, _}, %{module: m} = env, acc) when m != nil,
+    do: {env, %{acc | behaviours: [%{module: m, use: "Exception", file: env.file, line: line(meta)} | acc.behaviours]}}
+
+  defp walk({:@, meta, [{:behaviour, _, [mod]}]}, env, acc),
+    do: {env, %{acc | behaviours: [%{module: env.module, use: name(mod, env), file: env.file, line: line(meta)} | acc.behaviours]}}
+
+  defp walk({:@, _, [{kind, _, [spec]}]}, env, acc) when kind in [:callback, :macrocallback] do
+    case callback_head(spec) do
+      {name, _, args} when ident?(name) and is_list(args) ->
+        {env, %{acc | callbacks: [{env.module, str(name), length(args)} | acc.callbacks]}}
+
+      _ ->
+        {env, acc}
+    end
+  end
+
+  # A doc that isn't plain text (`"#{Cart.max()}"`, `Docs.text()`) runs when
+  # the module compiles.
+  defp walk({:@, _, [{attr, _, [{_, _, _} = text]}]}, env, acc) when attr in [:doc, :moduledoc, :typedoc] do
+    {_, acc} = walk(text, env, acc)
+    {env, acc}
+  end
+
+  defp walk({:@, _, [{attr, _, [_]}]}, env, acc) when attr in @type_attrs, do: {env, acc}
 
   # A module attribute holding literal strings (`@events ~w(a b)`), which a
   # handle_event guard may name.
@@ -502,7 +586,7 @@ defmodule Cartographer.ElixirSource do
 
     case head do
       {fun, _, args}
-      when ident?(fun) and (is_list(args) or is_nil(args)) and env.module != nil ->
+      when ident?(fun) and fun != :unquote and (is_list(args) or is_nil(args)) and env.module != nil ->
         args = args || []
         arity = length(args)
         defaults = Enum.count(args, &match?({:\\, _, _}, &1))
@@ -523,14 +607,16 @@ defmodule Cartographer.ElixirSource do
         }
 
         acc = %{acc | clauses: [c | acc.clauses]}
+        acc = if env.impl, do: %{acc | impls: [fid | acc.impls]}, else: acc
 
         acc =
           if str(fun) == "handle_event" and arity == 3,
             do: handler(acc, env, fid, args, guards, body, meta),
             else: acc
 
-        next = %{env | caller: fid}
-        {_, acc} = walk(body, next, acc)
+        next = if env.calls_only, do: env, else: %{env | caller: fid}
+        # `to: Mod` hands no module around: the delegate call is below.
+        {_, acc} = if kind == :defdelegate, do: {env, acc}, else: walk(body, next, acc)
         {_, acc} = walk(args, next, acc)
         {_, acc} = walk(guards, next, acc)
 
@@ -546,9 +632,11 @@ defmodule Cartographer.ElixirSource do
             acc
           end
 
-        {env, acc}
+        {%{env | impl: env.impl == :all && :all}, acc}
 
-      {fun, _, args} when ident?(fun) and (is_list(args) or is_nil(args)) ->
+      {fun, _, args} when ident?(fun) and fun != :unquote and (is_list(args) or is_nil(args)) ->
+        {_, acc} = walk(clause, %{env | quoted: true}, acc)
+
         {env,
          note(
            acc,
@@ -557,8 +645,12 @@ defmodule Cartographer.ElixirSource do
            "line #{line(meta)}: #{kind} #{str(fun)} outside a module is not inventoried"
          )}
 
+      # `def unquote(name)(x), do: ...`: only the name is unknown. What it
+      # calls is called by the code around it.
       _ ->
-        {env,
+        {_, acc} = walk([head_code(head), guards, body], env, acc)
+
+        {%{env | impl: env.impl == :all && :all},
          note(
            acc,
            "dynamic_definition",
@@ -626,13 +718,16 @@ defmodule Cartographer.ElixirSource do
 
   defp walk({:&, _, [{:/, _, [{{:., _, [mod, fun]}, meta, _}, arity]}]}, env, acc)
        when ident?(fun) and is_integer(arity) do
-    kind = if literal_module?(mod), do: "capture", else: "dynamic"
-    module = if literal_module?(mod), do: name(mod, env), else: nil
-    {env, call(acc, env, module, fun, arity, meta, kind)}
+    if literal_module?(mod) do
+      {env, call(acc, env, name(mod, env), fun, arity, meta, "capture")}
+    else
+      {_, acc} = walk(mod, env, call(acc, env, nil, fun, arity, meta, "dynamic"))
+      {env, acc}
+    end
   end
 
   defp walk({:&, _, [{:/, _, [{fun, meta, _}, arity]}]}, env, acc)
-       when ident?(fun) and is_integer(arity),
+       when ident?(fun) and fun != :unquote and is_integer(arity),
        do: {env, call(acc, env, nil, fun, arity, meta, "capture")}
 
   defp walk({{:., _, [mod, fun]}, meta, args}, env, acc) when ident?(fun) and is_list(args) do
@@ -658,7 +753,8 @@ defmodule Cartographer.ElixirSource do
           call(acc, env, nil, fun, length(args), meta, "dynamic")
       end
 
-    {_, acc} = walk(mod, env, acc)
+    # `Mod.fun()` calls the module; it doesn't hand it around.
+    {_, acc} = if literal, do: {env, acc}, else: walk(mod, env, acc)
     # A call on a value (`repo.update(...)`) is no module's macro.
     module = if literal, do: name(mod, env), else: :dynamic
     {_, acc} = walk_args(args, env, acc, module, fun)
@@ -675,22 +771,40 @@ defmodule Cartographer.ElixirSource do
 
   defp walk({:apply, meta, args}, env, acc) when is_list(args) and length(args) in [2, 3] do
     acc = apply_call(acc, env, args, meta)
+    # With its arguments listed, that call is exact already.
+    acc = if match?([_, _, list] when is_list(list), args), do: acc, else: mfas(acc, env, args)
     {_, acc} = walk(args, env, acc)
     {env, acc}
   end
+
+  # `%Mod{}` names a struct; a variable names nothing.
+  defp walk({:%, _, [_, map]}, env, acc), do: walk(map, env, acc)
+
+  defp walk({kind, _, ctx} = mod, env, acc) when kind == :__aliases__ or (kind == :__MODULE__ and is_atom(ctx)),
+    do: {env, %{acc | values: [name(mod, env) | acc.values]}}
+
+  defp walk({var, _, ctx}, env, acc) when ident?(var) and is_atom(ctx), do: {env, acc}
+
+  defp walk({:{}, _, items}, env, acc), do: walk(items, env, mfas(acc, env, items))
 
   defp walk({fun, meta, args}, env, acc) when ident?(fun) and is_list(args) do
     arity = length(args)
 
     is_call =
-      env.caller && fun not in @special && {fun, arity} not in @special_forms &&
+      fun not in @special && {fun, arity} not in @special_forms &&
         not (is_atom(fun) and Macro.operator?(fun, arity))
 
     acc = if is_call, do: call(acc, env, nil, fun, arity, meta, "local_or_import", args), else: acc
 
+    acc = acc |> plugged(env, fun, args, meta) |> viewed(env, fun, args)
     {_, acc} = if is_call, do: walk_args(args, env, acc, nil, fun), else: walk(args, env, acc)
     {env, acc}
   end
+
+  defp walk({mod, fun}, env, acc), do: walk([mod, fun], env, mfas(acc, env, [mod, fun]))
+
+  defp walk(name, env, acc) when ident?(name) and name not in [nil, true, false],
+    do: {env, %{acc | names: [%{name: str(name), from: from(env), file: env.file} | acc.names]}}
 
   defp walk(items, env, acc) when is_list(items),
     do: Enum.reduce(items, {env, acc}, fn item, {e, a} -> walk(item, e, a) end)
@@ -1128,7 +1242,7 @@ defmodule Cartographer.ElixirSource do
   @enclosing_depth 8
 
   defp walk_args(args, env, acc, module, fun),
-    do: walk(args, enclose(env, module, fun, length(args)), acc)
+    do: walk(args, enclose(env, module, fun, length(args)), mfas(acc, env, args))
 
   defp enclose(env, module, fun, arity) do
     outer = Map.get(env, :enclosing, [])
@@ -1158,7 +1272,7 @@ defmodule Cartographer.ElixirSource do
   # scope. `unquote(helper())` follows another quote of the same module;
   # a nested `use` follows up to three levels.
   defp expand_use(module, kind, env, acc, depth, opts) do
-    acc = %{acc | uses: [%{module: env.module, use: module, kind: kind, opts: opts} | acc.uses]}
+    acc = %{acc | uses: [%{module: env.module, use: module, kind: kind, opts: opts, file: env.file, line: env.use_line} | acc.uses]}
     h = Map.get(env.helpers, module)
     env = %{env | uses: [module | Map.get(env, :uses, [])]}
 
@@ -1398,6 +1512,13 @@ defmodule Cartographer.ElixirSource do
     end)
   end
 
+  # The functions a router calls for a form that isn't one verb and path.
+  @routed %{
+    "live" => ~w(mount handle_params render),
+    "forward" => ~w(init call),
+    "resources" => ~w(index show new create edit update delete)
+  }
+
   # Walks a router body for verb routes inside nested scopes. `scope` joins
   # its literal path to the enclosing one and appends its alias (expanded
   # through the lexical aliases, as Phoenix does) to the enclosing alias.
@@ -1437,13 +1558,20 @@ defmodule Cartographer.ElixirSource do
 
       # match :*, "/any", C, :a (and match [:get, :post], ...): its verb
       # comes first, so the "/" path check below would miss it.
-      {"match", [_verb, path | _]} when is_binary(path) ->
+      {"match", [_verb, _path, plug, action | _]} ->
+        acc = routed(if(ident?(action), do: [str(action)], else: []), plug, meta, env, scope, acc)
         {env, route_skip(acc, env, meta, "match")}
 
+      {form, [path, plug | rest]} when is_map_key(@routed, form) ->
+        acc = routed(@routed[form], plug, meta, env, scope, acc)
+        acc = if is_binary(path), do: route_skip(acc, env, meta, form), else: acc
+        opts = Enum.find(rest, [], &(Keyword.keyword?(&1) and Keyword.has_key?(&1, :alias)))
+        # Routes inside `resources` start with its path and parameter.
+        {env, route_blocks(rest, env, %{path: :unknown, alias: inner_alias(opts[:alias], env, scope)}, acc)}
+
       {other, [path | _]} when is_binary(path) ->
-        if String.starts_with?(path, "/"),
-          do: {env, route_skip(acc, env, meta, other)},
-          else: {env, route_blocks(args, env, scope, acc)}
+        acc = if String.starts_with?(path, "/"), do: route_skip(acc, env, meta, other), else: acc
+        {env, route_blocks(args, env, scope, acc)}
 
       _ ->
         {env, route_blocks(args, env, scope, acc)}
@@ -1451,6 +1579,16 @@ defmodule Cartographer.ElixirSource do
   end
 
   defp route_form(_, env, _scope, acc), do: {env, acc}
+
+  # The router calls these functions of `plug`.
+  defp routed(names, plug, meta, env, scope, acc) do
+    if literal_module?(plug) and scope.alias != :unknown do
+      r = %{module: join_alias(scope.alias, name(plug, env)), names: names, from: from(env), file: env.file, line: line(meta)}
+      %{acc | routed: [r | acc.routed]}
+    else
+      acc
+    end
+  end
 
   # `if`, `live_session` and other blocks: their do/else bodies may hold routes.
   defp route_blocks(args, env, scope, acc) do
@@ -1488,20 +1626,7 @@ defmodule Cartographer.ElixirSource do
           do: scope.path ++ segments(path),
           else: :unknown
         ),
-      alias:
-        cond do
-          alias_ast == false ->
-            nil
-
-          alias_ast != nil and literal_module?(alias_ast) ->
-            join_alias(scope.alias, name(alias_ast, env))
-
-          alias_ast != nil ->
-            :unknown
-
-          true ->
-            scope.alias
-        end
+      alias: inner_alias(alias_ast, env, scope)
     }
 
     case blocks do
@@ -1512,6 +1637,19 @@ defmodule Cartographer.ElixirSource do
         route_skip(acc, env, meta, "scope without a do block")
     end
   end
+
+  defp inner_alias(nil, _, scope), do: scope.alias
+  defp inner_alias(false, _, _), do: nil
+  defp inner_alias(_, _, %{alias: :unknown}), do: :unknown
+  defp inner_alias(ast, env, scope), do: if(literal_module?(ast), do: join_alias(scope.alias, name(ast, env)), else: :unknown)
+
+  # What a definition's head holds besides its name: arguments, defaults,
+  # guards, and the code an unknown name comes from.
+  defp head_code({:when, _, [head | guards]}), do: [head_code(head), guards]
+  defp head_code({name, _, args}) when ident?(name) and name != :unquote, do: List.wrap(args)
+  defp head_code({:unquote, _, _} = name), do: [name]
+  defp head_code({name, _, args}), do: [name, args]
+  defp head_code(_), do: []
 
   defp do_block?(arg),
     do: is_list(arg) and arg != [] and Keyword.keyword?(arg) and Keyword.has_key?(arg, :do)
@@ -1536,6 +1674,7 @@ defmodule Cartographer.ElixirSource do
 
       %{acc | routes: [r | acc.routes]}
     else
+      acc = routed(if(ident?(action), do: [str(action)], else: []), plug, meta, env, scope, acc)
       route_skip(acc, env, meta, "#{verb} with a non-literal path")
     end
   end
@@ -1557,19 +1696,66 @@ defmodule Cartographer.ElixirSource do
        when ident?(fun) and is_list(args) do
     if literal_module?(mod),
       do: call(acc, env, name(mod, env), fun, length(args), meta, "apply"),
-      else: call(acc, env, nil, :apply, 3, meta, "dynamic")
+      else: call(%{acc | names: [%{name: str(fun), from: from(env), file: env.file, applied: length(args)} | acc.names]}, env, nil, :apply, 3, meta, "dynamic")
   end
 
   defp apply_call(acc, env, args, meta),
     do: call(acc, env, nil, :apply, length(args), meta, "dynamic")
 
-  defp call(acc, env, mod, fun, arity, meta, kind, args \\ nil)
-  defp call(acc, %{caller: nil}, _, _, _, _, _, _), do: acc
+  # The function whose code this is. A module's own code has a made-up one,
+  # and so has a script's or a configuration's, by its file.
+  defp from(%{calls_only: true} = env), do: "#{env.repo}:#{env.file}.(top)/0"
+  defp from(%{caller: nil} = env), do: "#{env.repo}:#{env.module || env.file}.(top)/0"
+  defp from(env), do: env.caller
 
+  defp callback_head({:when, _, [spec | _]}), do: callback_head(spec)
+  defp callback_head({:"::", _, [head, _]}), do: head
+  defp callback_head(head), do: head
+
+  # `plug :locale` calls locale/2, of this module or an imported one.
+  defp plugged(acc, %{caller: nil} = env, :plug, [{:when, _, [name | _]} | _], meta), do: plugged(acc, env, :plug, [name], meta)
+  defp plugged(acc, %{caller: nil} = env, :plug, [name | _], meta) when ident?(name), do: call(acc, env, nil, name, 2, meta, "local_or_import")
+  defp plugged(acc, _, _, _, _), do: acc
+
+  # `render(conn, :show)` in ShopWeb.PageController calls show/1 of its view,
+  # ShopWeb.PageHTML or PageJSON; "show.html" is the older form.
+  defp viewed(acc, %{module: m} = env, :render, [_conn, template | _]) when is_binary(m) and (ident?(template) or is_binary(template)) do
+    case String.split(m, ~r/Controller$/) do
+      [base, ""] ->
+        name = if is_binary(template), do: Path.rootname(template), else: str(template)
+        views = for v <- ["HTML", "JSON"], do: %{module: base <> v, name: name, min: 0, from: from(env), file: env.file}
+        %{acc | mfas: views ++ acc.mfas}
+
+      _ ->
+        acc
+    end
+  end
+
+  defp viewed(acc, _, _, _), do: acc
+
+  # `Mod, :fun` side by side, in a tuple or in a call's arguments: something
+  # may call Mod.fun with the arguments listed after it, and its own.
+  defp mfas(acc, env, [mod, fun | rest]) when ident?(fun) and fun not in [nil, true, false] do
+    acc =
+      if match?({:__aliases__, _, _}, mod) or match?({:__MODULE__, _, _}, mod) do
+        min = with([args | _] when is_list(args) <- rest, do: length(args), else: (_ -> 0))
+        m = %{module: name(mod, env), name: str(fun), min: min, from: from(env), file: env.file}
+        %{acc | mfas: [m | acc.mfas]}
+      else
+        acc
+      end
+
+    mfas(acc, env, [fun | rest])
+  end
+
+  defp mfas(acc, env, [_ | rest]), do: mfas(acc, env, rest)
+  defp mfas(acc, _env, _), do: acc
+
+  defp call(acc, env, mod, fun, arity, meta, kind, args \\ nil)
   defp call(acc, env, mod, fun, arity, meta, kind, args) do
     c = %{
       args: args,
-      from: env.caller,
+      from: from(env),
       caller_module: env.module,
       module: mod,
       name: str(fun),
@@ -1585,7 +1771,12 @@ defmodule Cartographer.ElixirSource do
       file: env.file
     }
 
-    %{acc | calls: [c | acc.calls]}
+    if env.quoted or env.caller == nil do
+      kept = Map.take(c, [:from, :caller_module, :module, :name, :arity, :line, :kind, :imports, :file])
+      %{acc | outside: [Map.put(kept, :quoted, env.quoted) | acc.outside]}
+    else
+      %{acc | calls: [c | acc.calls]}
+    end
   end
 
   # The effective import of one module, as Elixir's elixir_import computes

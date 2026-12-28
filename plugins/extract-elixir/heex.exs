@@ -106,9 +106,17 @@ defmodule Cartographer.HEEx do
   end
 
   # `<%= for x <- items(@y) do %>` is half an expression: closed here so
-  # its calls are read; middle and end markers hold none.
+  # its calls are read. A branch (`<% ready?() -> %>`) is closed as a clause
+  # of its own; `else` and end markers hold none.
   defp item({:eex, :start_expr, code, line}, _next), do: [{:expr, code <> "\nend", line}]
   defp item({:eex, :expr, code, line}, _next), do: [{:expr, code, line}]
+
+  defp item({:eex, :middle_expr, code, line}, _next) do
+    if String.ends_with?(String.trim(code), "->"),
+      do: [{:expr, "case [] do " <> code <> " nil end", line}],
+      else: []
+  end
+
   defp item({:eex, _, _, _}, _next), do: []
   defp item({:body_expr, code, meta}, _next), do: [{:expr, code, meta.line}]
 

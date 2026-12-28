@@ -23,12 +23,13 @@ var commandFlags = map[string]string{
 	"path": queryFlags, "table": queryFlags, "context": queryFlags,
 	"find":    pagedFlags,
 	"callers": pagedFlags + " depth", "callees": pagedFlags + " depth", "impact": pagedFlags + " depth",
-	"mermaid": "db snapshot no-pull no-rebuild depth max",
-	"embed":   "db snapshot no-pull no-rebuild",
-	"diff":    "db",
-	"export":  "db snapshot no-pull no-rebuild depth pdf svg page snippet around context table annotation o",
-	"serve":   "db snapshot no-pull no-rebuild port open",
-	"pull":    "db", "workspace": "", "import": "db", "snapshots": "db",
+	"uncalled": pagedFlags + " repo context kind max",
+	"mermaid":  "db snapshot no-pull no-rebuild depth max",
+	"embed":    "db snapshot no-pull no-rebuild",
+	"diff":     "db",
+	"export":   "db snapshot no-pull no-rebuild depth pdf svg page snippet around context table annotation o",
+	"serve":    "db snapshot no-pull no-rebuild port open",
+	"pull":     "db", "workspace": "", "import": "db", "snapshots": "db",
 	"mapped": "db no-pull", "hook": "db no-pull", "mcp": "db snapshot no-pull no-rebuild",
 	"init": "", "build": "db workspace out plugins import local background fetch fetch-only ref", "publish": "workspace", "review": "db snapshot workspace",
 	"validate-facts": "", "plugins-dir": "", "version": "",
@@ -38,7 +39,7 @@ var commandFlags = map[string]string{
 }
 
 // jsonCommands are the queries that --format json applies to.
-var jsonCommands = []string{"evidence", "status", "find", "show", "entity", "callers", "callees", "impact", "path", "table", "context", "explain"}
+var jsonCommands = []string{"evidence", "status", "find", "show", "entity", "callers", "callees", "impact", "path", "table", "context", "uncalled", "explain"}
 
 func checkFormat(cmd, format string) error {
 	switch format {
@@ -81,7 +82,7 @@ func commandHelp(w io.Writer, fs *flag.FlagSet, cmd string) {
 			return
 		}
 		def := ""
-		if f.DefValue != "" && f.DefValue != "false" && f.DefValue != "0" {
+		if f.DefValue != "" && f.DefValue != "false" && f.DefValue != "0" && f.DefValue != "-1" {
 			def = fmt.Sprintf(" (default %s)", f.DefValue)
 		}
 		fmt.Fprintf(w, "  -%s\t%s%s\n", f.Name, f.Usage, def)
