@@ -57,9 +57,11 @@ starts with `<repo>:`.
 | Go module (a package) | `<repo>:<package dir>` | `api:internal/app` |
 | Go function | `<repo>:<package dir>.<Type>.<name>/<arity>` (no `.<Type>` for a function); methods are in their package's module | `api:internal/app.Server.run/1`, `api:internal/app.Keys/1` |
 | Go route | `<repo>:route:<package dir>:<METHOD> <path>` (`*` for any method) | `api:route:internal/app:GET /items/{id}` |
+| Go package-level code | `<repo>:<package dir>.(top)/0`; `(top)[test]/0` in the package's own `_test.go` files | `api:internal/app.(top)/0`, `api:internal/app.(top)[test]/0`, `api:./(top)/0`, `api:internal/app[test].(top)/0` |
 | Rust module (a module) | `<repo>:<crate dir>::<module path>` | `svc:crates/shapes::geo` |
 | Rust module (a type, trait or impl) | `<repo>:<crate dir>::<module path>.<Type>[impl <Trait>]` | `svc:crates/shapes::geo.Circle`, `svc:crates/shapes.Shape`, `svc:crates/shapes::a.A[impl Service]` |
 | Rust function | `<repo>:<crate dir>::<module path>.<Type>[impl <Trait>].<name>/<arity>`, in the module of its type, trait or impl | `svc:crates/shapes::geo.Circle[impl Shape].area/0` |
+| Rust module-level code | `<repo>:<crate dir>::<module path>.(top)/0` | `svc:crates/shapes::geo.(top)/0` |
 | Elixir template function | a colocated `name.html.heex` is its module's `render/1`; an `embed_templates` file is `<repo>:<Module>.<file name>/1` (the names Phoenix compiles) | `shop:ShopWeb.PageHTML.home/1` |
 | JavaScript or TypeScript module | `<repo>:<path>` | `shop:assets/js/app.js` |
 | JavaScript or TypeScript function | `<repo>:<path>:<name>/<arity>`: `name` qualified by its class or object binding, `anonymous@<line>:<column>` when it has none, `#2`, `#3`, … for a repeated name in a file | `shop:assets/js/app.js:Hooks.Chart.mounted/0`, `shop:assets/js/app.js:anonymous@4:23/1` |
@@ -163,9 +165,28 @@ which implementation runs isn't proven. A Rust call through a trait links to
 the implementations of that trait only, matched by the trait's own symbol
 (the path in each `impl` header), not its name: `a::Service` and
 `b::Service` stay apart. A call on a concrete receiver keeps the
-compiler's resolution, `precise`. A reference to a callable that isn't
-invoked (a method value, a registration) is never a call; it is counted in
-`stats.refs`.
+compiler's resolution, `precise`.
+
+### Functions named without being invoked
+
+In Go and Rust, `kind` `capture` marks a function of the repository that is
+named but not invoked there: passed as a value, assigned, registered
+(`c.Answered = reportVersion`). It is a call from the function around it,
+`precise`, to the function named; an interface or trait method isn't
+dispatched. `stats.refs` counts every reference in a function that isn't
+invoked, external ones too; none is a call site. An import (a Rust `use`) is
+not a capture.
+
+### Package-level code
+
+Code outside any function (a Go `var handlers = …`, a Rust `static`) calls
+and captures from its package's `(top)/0` (in Rust, its module's), kind
+`top`. It is listed only when that code names a function of the repository,
+in the first file (by path) that does, at line 1; its fingerprint is that
+file's. A Go package's own test files have a separate one,
+`(top)[test]/0`. It also stands for a body whose function isn't listed: a
+Go package's second `init`, `func _()`, a Rust procedural macro.
+Package-level code is left out of `stats`.
 
 ### Routes
 

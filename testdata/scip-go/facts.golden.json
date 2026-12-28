@@ -561,6 +561,14 @@
     },
     {
       "from": "fixture:app.Server.run/1",
+      "to": "fixture:app.Server.f/0",
+      "kind": "capture",
+      "file": "app/server.go",
+      "line": 22,
+      "precision": "precise"
+    },
+    {
+      "from": "fixture:app.Server.run/1",
       "to": "fixture:app.register/1",
       "kind": "call",
       "file": "app/server.go",
@@ -601,6 +609,14 @@
     },
     {
       "from": "fixture:app.Server.Routes/2",
+      "to": "fixture:app.Server.dialEvent/2",
+      "kind": "capture",
+      "file": "app/server.go",
+      "line": 37,
+      "precision": "precise"
+    },
+    {
+      "from": "fixture:app.Server.Routes/2",
       "to": "fixture:app.Server.guard/1",
       "kind": "call",
       "file": "app/server.go",
@@ -613,6 +629,22 @@
       "kind": "call",
       "file": "app/server.go",
       "line": 37,
+      "precision": "precise"
+    },
+    {
+      "from": "fixture:app.Server.Routes/2",
+      "to": "fixture:app.Server.items/2",
+      "kind": "capture",
+      "file": "app/server.go",
+      "line": 38,
+      "precision": "precise"
+    },
+    {
+      "from": "fixture:app.Server.Routes/2",
+      "to": "fixture:app.Server.items/2",
+      "kind": "capture",
+      "file": "app/server.go",
+      "line": 40,
       "precision": "precise"
     },
     {
@@ -645,6 +677,14 @@
       "kind": "call",
       "file": "cmd/tool/main.go",
       "line": 14,
+      "precision": "precise"
+    },
+    {
+      "from": "fixture:./Routes/1",
+      "to": "fixture:./health/2",
+      "kind": "capture",
+      "file": "root.go",
+      "line": 13,
       "precision": "precise"
     },
     {

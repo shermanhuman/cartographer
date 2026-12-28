@@ -633,6 +633,14 @@
     {
       "from": "fixture:crates/alpha.main/0",
       "to": "fixture:crates/shapes::geo.area_of/1",
+      "kind": "capture",
+      "file": "crates/alpha/src/main.rs",
+      "line": 12,
+      "precision": "precise"
+    },
+    {
+      "from": "fixture:crates/alpha.main/0",
+      "to": "fixture:crates/shapes::geo.area_of/1",
       "kind": "call",
       "file": "crates/alpha/src/main.rs",
       "line": 13,

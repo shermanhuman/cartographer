@@ -197,10 +197,12 @@ func TestConvertGo(t *testing.T) {
 	d := convertFixture(t, goFixture)
 	const app = "fixture:app."
 	run := app + "Server.run/1"
-	// f() beside the method value s.f: one call, and register(s.f) is the
-	// only other call on its line.
+	// f() is a call; the method value s.f in register(s.f) is a capture.
 	wantEdges(t, d, run, 21, app+"Server.f/0 call precise")
-	wantEdges(t, d, run, 22, app+"register/1 call precise")
+	wantEdges(t, d, run, 22, app+"register/1 call precise", app+"Server.f/0 capture precise")
+	// Handlers passed to a mux, wrapped or not.
+	wantEdges(t, d, app+"Server.Routes/2", 38, app+"Server.items/2 capture precise")
+	wantEdges(t, d, "fixture:./Routes/1", 13, "fixture:./health/2 capture precise")
 	// The interface call dispatches to both implementations; the concrete
 	// one is precise.
 	wantEdges(t, d, run, 23, app+"diskStore.Save/2 dispatch heuristic", app+"memStore.Save/2 dispatch heuristic")
@@ -303,8 +305,144 @@ func TestConvertGoStats(t *testing.T) {
 		t.Errorf("stats %+v, want %+v", d.Stats, want)
 	}
 	wantEdges(t, d, "fixture:./Use/0", 15, "fixture:./helper/0 call precise") // the root package
-	if len(d.Calls) != 1 {
-		t.Errorf("calls %+v: want only the in-repo one", d.Calls)
+	wantEdges(t, d, "fixture:./Use/0", 17, "fixture:./T.M/0 capture precise") // not strings.ToLower: external
+	if len(d.Calls) != 2 {
+		t.Errorf("calls %+v: want only the two in-repo ones", d.Calls)
+	}
+}
+
+// edit replaces one line of a fixture's file. refs are the ends of the
+// symbols of the functions the new line refers to.
+type edit struct {
+	file string
+	line int
+	src  string
+	refs []string
+}
+
+// convertEdited converts a copy of a fixture whose edited lines the index
+// refers to functions from, so package-level code needs no indexer run. The
+// edited lines are blank ones and comments: no occurrence moves.
+func convertEdited(t *testing.T, fx fixture, edits ...edit) *facts.Doc {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS(fx.dir)); err != nil {
+		t.Fatal(err)
+	}
+	ix, err := ReadIndex(filepath.Join(fx.dir, "index.scip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range edits {
+		file := filepath.Join(root, e.file)
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(b), "\n")
+		if old := strings.TrimSpace(lines[e.line-1]); old != "" && !strings.HasPrefix(old, "//") {
+			t.Fatalf("%s:%d is code: %s", e.file, e.line, old)
+		}
+		lines[e.line-1] = e.src
+		if err := os.WriteFile(file, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		di := slices.IndexFunc(ix.Documents, func(d *scipb.Document) bool { return d.RelativePath == e.file })
+		for _, ref := range e.refs {
+			sym := ""
+			for _, d := range ix.Documents {
+				for _, s := range d.Symbols {
+					if strings.HasSuffix(s.Symbol, ref) {
+						sym = s.Symbol
+					}
+				}
+			}
+			name := strings.TrimRight(ref[strings.LastIndexAny(ref, "/#")+1:], "().")
+			col := strings.Index(e.src, name)
+			if sym == "" || col < 0 {
+				t.Fatalf("%s:%d: no symbol or name for %s", e.file, e.line, ref)
+			}
+			ix.Documents[di].Occurrences = append(ix.Documents[di].Occurrences, &scipb.Occurrence{Symbol: sym, Range: []int32{int32(e.line - 1), int32(col), int32(col + len(name))}})
+		}
+	}
+	d, err := Convert(Options{Lang: fx.lang, Repo: "fixture", Root: root, Revision: "r1"}, []Index{{Dir: ".", Index: ix}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// Package-level code calls and captures from its package's (top), one for
+// its test files and one for the rest.
+func TestConvertGoPackageLevel(t *testing.T) {
+	const app = "fixture:app."
+	d := convertEdited(t, goFixture,
+		edit{"root.go", 7, `var handlers = map[string]any{"health": health}`, []string{"fixture`/health()."}},
+		edit{"app/server.go", 8, `var keys, save = Keys("a"), Store.Save`, []string{"app`/Keys().", "app`/Store#Save."}},
+		edit{"app/store.go", 4, `var first = helper`, []string{"app`/helper()."}},
+		edit{"app/server_test.go", 4, `var inTest = helper()`, []string{"app`/helper()."}},
+		edit{"app/external_test.go", 4, `var external = helper`, []string{"app_test`/helper()."}},
+	)
+	wantEdges(t, d, "fixture:./(top)/0", 7, "fixture:./health/2 capture precise")
+	// An interface method value is the method itself, not its implementations.
+	wantEdges(t, d, app+"(top)/0", 8, app+"Keys/1 call precise", app+"Store.Save/2 capture precise")
+	wantEdges(t, d, app+"(top)/0", 4, app+"helper/0 capture precise")
+	wantEdges(t, d, app+"(top)[test]/0", 4, app+"helper/0 call precise")
+	wantEdges(t, d, "fixture:app[test].(top)/0", 4, "fixture:app[test].helper/0 capture precise")
+	var tops []string
+	for _, f := range d.Functions {
+		if f.Name == "(top)" {
+			tops = append(tops, fmt.Sprintf("%s %s %s %s:%d", f.ID, f.Module, f.Kind, f.File, f.Line))
+			if f.Fingerprint == "" {
+				t.Errorf("%s has no fingerprint", f.ID)
+			}
+		}
+	}
+	want := []string{
+		"fixture:./(top)/0 fixture:./ top root.go:1",
+		"fixture:app.(top)/0 fixture:app top app/server.go:1",
+		"fixture:app.(top)[test]/0 fixture:app top app/server_test.go:1",
+		"fixture:app[test].(top)/0 fixture:app[test] top app/external_test.go:1",
+	}
+	if !slices.Equal(tops, want) {
+		t.Errorf("tops:\n got %q\nwant %q", tops, want)
+	}
+	// Package-level code stays out of the stats.
+	if plain := convertEdited(t, goFixture); d.Stats[0] != plain.Stats[0] {
+		t.Errorf("stats %+v, want the fixture's own %+v", d.Stats[0], plain.Stats[0])
+	}
+}
+
+// Module-level Rust code calls from its module's (top); a use item never
+// does, at module level or in a function.
+func TestConvertRustModuleLevel(t *testing.T) {
+	const alpha, geo = "fixture:crates/alpha.", "fixture:crates/shapes::geo"
+	d := convertEdited(t, rustFixture,
+		edit{"crates/alpha/src/main.rs", 3, `use shapes::geo::area_of; static F: fn() -> &'static str = shapes::geo::linux_only;`, []string{"lib/geo/area_of().", "lib/geo/linux_only()."}},
+		edit{"crates/alpha/src/main.rs", 11, `    use shapes::geo::{area_of, /* ; */ linux_only};`, []string{"lib/geo/area_of().", "lib/geo/linux_only()."}},
+		edit{"crates/shapes/src/geo.rs", 76, `    const H: fn() -> f64 = helper;`, []string{"lib/geo/tests/helper()."}},
+	)
+	wantEdges(t, d, alpha+"(top)/0", 3, geo+".linux_only/0 capture precise")
+	wantEdges(t, d, alpha+"main/0", 11)
+	wantEdges(t, d, geo+"::tests.(top)/0", 76, geo+"::tests.helper/0 capture precise")
+	if f := function(t, d, geo+"::tests.(top)/0"); !f.Test || f.Module != geo+"::tests" || f.Kind != "top" {
+		t.Errorf("the test module's top level: %+v", f)
+	}
+	if f := function(t, d, alpha+"(top)/0"); f.Test {
+		t.Errorf("alpha's top level is not a test: %+v", f)
+	}
+}
+
+// use items end at their ;. A raw identifier and a use<...> bound aren't one.
+func TestRustUses(t *testing.T) {
+	src := "use a::{b, /* ; */ c};\nfn f<'a>() -> impl Fn() + use<'a> { r#use(d); \"use e;\"; use g; }\n"
+	_, uses := rustBlocks([]byte(src))
+	var got []string
+	for _, u := range uses {
+		got = append(got, src[u.start:u.end])
+	}
+	if want := []string{"use a::{b, /* ; */ c}", "use g"}; !slices.Equal(got, want) {
+		t.Errorf("uses %q, want %q", got, want)
 	}
 }
 
@@ -350,8 +488,8 @@ func TestConvertRust(t *testing.T) {
 	wantEdges(t, d, shapes+"a.call_a/1", 25, shapes+"a.A[impl Service].run/0 dispatch heuristic", wrap)
 	wantEdges(t, d, shapes+"b.call_b/1", 16, bImpls...)
 	wantEdges(t, d, "fixture:crates/shapes.Wrap<T>[impl Service].run/0", 28, bImpls...)
-	// A turbofish function value is a ref; the turbofish call is a call.
-	wantEdges(t, d, "fixture:crates/alpha.main/0", 12)
+	// A turbofish function value is a capture; the turbofish call is a call.
+	wantEdges(t, d, "fixture:crates/alpha.main/0", 12, geo+"area_of/1 capture precise")
 	wantEdges(t, d, "fixture:crates/alpha.main/0", 13, geo+"area_of/1 call precise")
 	// Tests: #[test] and a helper in #[cfg(test)], and the #[test] in an
 	// integration test target (its own crate, a test file); nothing else.

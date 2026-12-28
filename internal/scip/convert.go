@@ -6,11 +6,16 @@
 // or not: it is one only when the source after the occurrence is "(",
 // optionally after generic arguments ("[...]" in Go, "::<...>" in Rust).
 // Anything else (a function or method value, a registration, a use path) is
-// counted as a ref and is never a call. An invocation is then in-repo (a call
-// with to), external (a symbol from outside the repository: counted only),
-// dispatch (a Go interface method or a Rust trait method: one heuristic edge
-// to each implementation) or unresolved (call syntax with no symbol: a call
-// with a target). Stats count each call site once.
+// counted as a ref; one to a function in the repository is also a capture (a
+// call with to, of that kind), except in a Rust use item. An invocation is
+// then in-repo (a call with to), external (a symbol from outside the
+// repository: counted only), dispatch (a Go interface method or a Rust trait
+// method: one heuristic edge to each implementation) or unresolved (call
+// syntax with no symbol: a call with a target). Stats count each call site
+// once.
+//
+// Package-level code (a Go var, a Rust static) calls and captures from its
+// package's synthetic function (top); the stats leave it out.
 package scip
 
 import (
@@ -45,6 +50,7 @@ const (
 	KindCall       = "call"       // the compiler's resolution
 	KindDispatch   = "dispatch"   // one edge per implementation of an interface or trait method
 	KindUnresolved = "unresolved" // call syntax the indexer gave no symbol
+	KindCapture    = "capture"    // a function named without being invoked: passed, assigned, registered
 )
 
 // Index is one SCIP index. Dir is the directory, relative to the repository
@@ -98,6 +104,7 @@ func Convert(opt Options, indexes []Index) (*facts.Doc, error) {
 		parsed:  map[string]*scipb.Symbol{},
 		norm:    map[string]string{},
 		fnBySym: map[string]*fn{},
+		tops:    map[string]*fn{},
 		impls:   map[string][]string{},
 		inRepo:  map[string]bool{},
 		stats:   facts.Stats{Language: opt.Lang},
@@ -139,7 +146,9 @@ type doc struct {
 	fns       []*fn         // functions defined here, by enclosing range start
 	occ       map[int][]int // byte offset of an occurrence start -> occurrence indexes
 	occStarts []int         // sorted keys of occ, built on demand
-	blocks    []rblock      // Rust: the {} blocks, built on demand
+	scanned   bool          // Rust: blocks and uses are built
+	blocks    []rblock      // Rust: the {} blocks
+	uses      []span        // Rust: the use items
 	test      bool          // a test file
 	extra     any           // language-specific (Go: *ast.File)
 }
@@ -176,6 +185,7 @@ type conv struct {
 	norm    map[string]string                   // raw symbol -> normalized
 	fns     []*fn
 	fnBySym map[string]*fn
+	tops    map[string]*fn      // id -> the function for package-level code
 	impls   map[string][]string // interface or trait method -> implementations
 	inRepo  map[string]bool     // package (manager + name) with a definition in the repository
 	modules map[string]*facts.Module
@@ -423,8 +433,7 @@ func (c *conv) functions() {
 				continue
 			}
 			f.f.MinArity = f.f.Arity
-			sum := sha256.Sum256(d.src[body.start:body.end])
-			f.f.Fingerprint = hex.EncodeToString(sum[:8])
+			f.f.Fingerprint = fingerprint(d.src[body.start:body.end])
 			if _, dup := c.fnBySym[n]; dup {
 				continue
 			}
@@ -455,10 +464,7 @@ func (c *conv) functions() {
 			continue
 		}
 		byID[f.f.ID] = f
-		if _, ok := c.modules[f.f.Module]; !ok {
-			c.modules[f.f.Module] = &facts.Module{ID: f.f.Module, Name: f.key.name, Namespace: f.key.namespace, File: f.d.path, Line: f.f.Line, Language: c.opt.Lang}
-		}
-		c.out.Functions = append(c.out.Functions, f.f)
+		c.list(f)
 	}
 	for _, d := range c.docs {
 		d.fns = nil
@@ -466,6 +472,45 @@ func (c *conv) functions() {
 	for _, f := range c.fns {
 		f.d.fns = append(f.d.fns, f)
 	}
+}
+
+// list adds a function to the document, with its module.
+func (c *conv) list(f *fn) {
+	if _, ok := c.modules[f.f.Module]; !ok {
+		c.modules[f.f.Module] = &facts.Module{ID: f.f.Module, Name: f.key.name, Namespace: f.key.namespace, File: f.d.path, Line: f.f.Line, Language: c.opt.Lang}
+	}
+	c.out.Functions = append(c.out.Functions, f.f)
+}
+
+// top is the synthetic function for the package-level code at off, shaped
+// like the JavaScript extractor's (top). A package has one, in the first of
+// its files (by path) to need it.
+func (c *conv) top(d *doc, off int) *fn {
+	f := &fn{d: d}
+	f.f = facts.Function{Name: "(top)", Kind: "top", File: d.path, Line: 1, Clauses: []int{1}}
+	var err error
+	if c.opt.Lang == Go {
+		err = c.goTop(f)
+	} else {
+		err = c.rustTop(f, off)
+	}
+	if err != nil {
+		return nil
+	}
+	if first, ok := c.tops[f.f.ID]; ok {
+		return first
+	}
+	c.tops[f.f.ID] = f
+	f.f.ID = c.opt.Repo + ":" + f.f.ID
+	f.f.Module = c.opt.Repo + ":" + f.key.id
+	f.f.Fingerprint = fingerprint(d.src)
+	c.list(f)
+	return f
+}
+
+func fingerprint(src []byte) string {
+	sum := sha256.Sum256(src)
+	return hex.EncodeToString(sum[:8])
 }
 
 // descName is the name in a symbol's last descriptor.
@@ -582,17 +627,31 @@ func (c *conv) occurrences() {
 			if !ok || !nameMatches(d.src[sp.start:sp.end], c.descName(n)) {
 				continue // operators, macro-generated spans
 			}
+			target := c.fnBySym[n]
+			invoked := c.invoked(d.src, sp.end)
 			from := d.fromAt(sp.start)
-			if from == nil {
-				continue // package-level code, use and import paths
-			}
-			if !c.invoked(d.src, sp.end) {
+			if from != nil {
+				if invoked {
+					c.call(from, target, d, sp.start)
+					continue
+				}
 				if yes {
 					c.stats.Refs++
 				}
+			}
+			if target == nil || c.opt.Lang == Rust && d.inUse(sp.start) {
 				continue
 			}
-			c.call(from, n, d, sp.start)
+			if from == nil {
+				if from = c.top(d, sp.start); from == nil {
+					continue
+				}
+			}
+			if invoked {
+				c.link(from, target, d, sp.start)
+			} else {
+				c.edge(from, target, KindCapture, facts.Precise, d, sp.start)
+			}
 		}
 	}
 }
@@ -602,33 +661,39 @@ func nameMatches(text []byte, name string) bool {
 	return t == name
 }
 
-// call records one invocation of the symbol n from f.
-func (c *conv) call(from *fn, n string, d *doc, off int) {
+// call counts one invocation from a function and records its edges. target
+// is nil outside the repository, and for code with no definition in its
+// documents: derive impls (Clone::clone), proc-macro output.
+func (c *conv) call(from, target *fn, d *doc, off int) {
 	c.stats.CallSites++
-	line := d.lineOf(off)
-	add := func(to *fn, kind, precision string) {
-		c.out.Calls = append(c.out.Calls, facts.Call{From: from.f.ID, To: to.f.ID, Kind: kind, File: d.path, Line: line, Precision: precision})
-	}
-	target, ok := c.fnBySym[n]
-	if !ok {
-		// Outside the repository, or code with no definition in its
-		// documents: derive impls (Clone::clone), proc-macro output.
+	switch {
+	case target == nil:
 		c.stats.External++
-		return
-	}
-	if impls, dispatch := c.dispatchTargets(target); dispatch {
+	case c.link(from, target, d, off):
 		c.stats.Dispatch++
-		if len(impls) == 0 {
-			add(target, KindDispatch, facts.Precise)
-			return
-		}
-		for _, to := range impls {
-			add(to, KindDispatch, facts.Heuristic)
-		}
-		return
+	default:
+		c.stats.InRepo++
 	}
-	c.stats.InRepo++
-	add(target, KindCall, facts.Precise)
+}
+
+// link records the edges of one invocation of target, and reports whether
+// it dispatches.
+func (c *conv) link(from, target *fn, d *doc, off int) bool {
+	impls, dispatch := c.dispatchTargets(target)
+	switch {
+	case !dispatch:
+		c.edge(from, target, KindCall, facts.Precise, d, off)
+	case len(impls) == 0:
+		c.edge(from, target, KindDispatch, facts.Precise, d, off)
+	}
+	for _, to := range impls {
+		c.edge(from, to, KindDispatch, facts.Heuristic, d, off)
+	}
+	return dispatch
+}
+
+func (c *conv) edge(from, to *fn, kind, precision string, d *doc, off int) {
+	c.out.Calls = append(c.out.Calls, facts.Call{From: from.f.ID, To: to.f.ID, Kind: kind, File: d.path, Line: d.lineOf(off), Precision: precision})
 }
 
 // dispatchTargets reports whether a call to f dispatches, and to which
