@@ -1751,12 +1751,16 @@ defmodule Cartographer.ElixirExtractTest do
         defmodule App.Names, do: def clean(x), do: x
         defmodule App.Tested, do: def go, do: 1
         defmodule App.Hook, do: def attach(_), do: 1
-        defmodule App.Backfill, do: def run, do: 1
+        defmodule App.Backfill do
+          def run, do: 1
+          def all, do: 1
+        end
         """,
         "board/test/app_test.exs" =>
           "defmodule AppTest do\n  use ExUnit.Case\n  test \"goes\", do: assert(App.Tested.go() == 1)\nend\n",
         "board/config/config.exs" => "import Config\nconfig :app, hook: &App.Hook.attach/1\n",
-        "board/scripts/backfill.exs" => "App.Backfill.run()\n"
+        "board/scripts/backfill.exs" => "App.Backfill.run()\n",
+        "scripts/all.exs" => "App.Backfill.all()\n"
       }
 
       doc = project(files, source_roots: ["board/lib"])
@@ -1767,6 +1771,7 @@ defmodule Cartographer.ElixirExtractTest do
       assert callers(doc, "App.Tested.go/0") == [{"remote", "AppTest.(top)/0"}]
       assert callers(doc, "App.Hook.attach/1") == [{"capture", "board/config/config.exs.(top)/0"}]
       assert callers(doc, "App.Backfill.run/0") == [{"remote", "board/scripts/backfill.exs.(top)/0"}]
+      assert callers(doc, "App.Backfill.all/0") == [{"remote", "scripts/all.exs.(top)/0"}]
       # A type isn't a call.
       assert callers(doc, "App.Limits.unused/0") == []
       assert callers(doc, "App.typed/1") == []
@@ -1775,7 +1780,8 @@ defmodule Cartographer.ElixirExtractTest do
                "board/lib/app.ex" => "source",
                "board/test/app_test.exs" => "test",
                "board/config/config.exs" => "config",
-               "board/scripts/backfill.exs" => "script"
+               "board/scripts/backfill.exs" => "script",
+               "scripts/all.exs" => "script"
              }
 
       # Settings that already name the test folder read it once.

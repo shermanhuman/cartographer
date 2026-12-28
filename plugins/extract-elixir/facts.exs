@@ -291,11 +291,11 @@ defmodule Cartographer.ElixirFacts do
 
   # The folders beside a `lib` whose code calls the app too.
   defp beside_lib(root, apps) do
-    for app <- apps,
-        folder <- ~w(test config priv/repo scripts),
-        path = if(app == ".", do: folder, else: Path.join(app, folder)),
-        path_type(root, path) == :directory,
-        do: path
+    beside =
+      for app <- apps, folder <- ~w(test config priv/repo scripts), do: if(app == ".", do: folder, else: Path.join(app, folder))
+
+    # The repository's own scripts may call an application in a subfolder.
+    for path <- beside ++ if(apps == [], do: [], else: ["scripts"]), path_type(root, path) == :directory, do: path
   end
 
   defp language(path) do
