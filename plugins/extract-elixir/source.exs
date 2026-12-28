@@ -427,7 +427,7 @@ defmodule Cartographer.ElixirSource do
   # aliases and the functions it defines), up to three levels through
   # helpers and nested uses, as Phoenix's `html_helpers`, so template
   # components resolve per app.
-  defp walk({:use, _, [mod | rest]}, %{module: m, caller: nil} = env, acc) when m != nil do
+  defp walk({:use, meta, [mod | rest]}, %{module: m, caller: nil} = env, acc) when m != nil do
     kind =
       case rest do
         [k | _] when ident?(k) -> str(k)
@@ -436,7 +436,7 @@ defmodule Cartographer.ElixirSource do
 
     # `use App, :controller` runs App.controller/0.
     {_, acc} = walk(rest, env, mfas(acc, env, [mod | rest]))
-    expand_use(name(mod, env), kind, env, acc, 0, option_aliases(rest, env))
+    expand_use(name(mod, env), kind, Map.put(env, :use_line, line(meta)), acc, 0, option_aliases(rest, env))
   end
 
   defp walk({:embed_templates, meta, [pattern | rest]}, %{module: m, caller: nil} = env, acc)
@@ -466,11 +466,11 @@ defmodule Cartographer.ElixirSource do
 
   defp walk({:@, _, [{:impl, _, [value]}]}, env, acc), do: {%{env | impl: value != false}, acc}
 
-  defp walk({:defexception, _, _}, %{module: m} = env, acc) when m != nil,
-    do: {env, %{acc | behaviours: [{m, "Exception"} | acc.behaviours]}}
+  defp walk({:defexception, meta, _}, %{module: m} = env, acc) when m != nil,
+    do: {env, %{acc | behaviours: [%{module: m, use: "Exception", file: env.file, line: line(meta)} | acc.behaviours]}}
 
-  defp walk({:@, _, [{:behaviour, _, [mod]}]}, env, acc),
-    do: {env, %{acc | behaviours: [{env.module, name(mod, env)} | acc.behaviours]}}
+  defp walk({:@, meta, [{:behaviour, _, [mod]}]}, env, acc),
+    do: {env, %{acc | behaviours: [%{module: env.module, use: name(mod, env), file: env.file, line: line(meta)} | acc.behaviours]}}
 
   defp walk({:@, _, [{kind, _, [spec]}]}, env, acc) when kind in [:callback, :macrocallback] do
     case callback_head(spec) do
@@ -1247,7 +1247,7 @@ defmodule Cartographer.ElixirSource do
   # scope. `unquote(helper())` follows another quote of the same module;
   # a nested `use` follows up to three levels.
   defp expand_use(module, kind, env, acc, depth, opts) do
-    acc = %{acc | uses: [%{module: env.module, use: module, kind: kind, opts: opts} | acc.uses]}
+    acc = %{acc | uses: [%{module: env.module, use: module, kind: kind, opts: opts, file: env.file, line: env.use_line} | acc.uses]}
     h = Map.get(env.helpers, module)
     env = %{env | uses: [module | Map.get(env, :uses, [])]}
 

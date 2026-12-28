@@ -7,15 +7,26 @@ defmodule Cartographer.ElixirCallers do
   """
 
   # Callbacks of libraries whose modules often leave out @impl. A behaviour
-  # of Elixir or OTP is asked for its own.
+  # of Elixir or OTP is asked for its own; any other library may call any
+  # function of a module that uses it.
   @callbacks %{
     "Plug" => ~w(init/1 call/2),
+    "Phoenix.Controller" => ~w(init/1 call/2 action/2),
+    "Phoenix.Endpoint" => ~w(init/2 call/2),
+    "Phoenix.Router" => ~w(init/1 call/2),
     "Phoenix.LiveView" =>
       ~w(mount/3 handle_params/3 render/1 handle_event/3 handle_info/2 handle_call/3 handle_cast/2 handle_async/3 terminate/2),
     "Phoenix.LiveComponent" => ~w(mount/1 update/2 update_many/1 render/1 handle_event/3 handle_async/3),
     "Phoenix.Channel" => ~w(join/3 handle_in/3 handle_out/3 handle_info/2 handle_call/3 handle_cast/2 terminate/2),
     "Oban.Worker" => ~w(perform/1 new/2 backoff/1 timeout/1),
-    "Ecto.Migration" => ~w(up/0 down/0 change/0)
+    "Ecto.Migration" => ~w(up/0 down/0 change/0 after_begin/0 before_commit/0),
+    # Their `use` calls nothing back.
+    "Boundary" => [],
+    "Ecto.Schema" => [],
+    "Gettext" => [],
+    "Phoenix.Component" => [],
+    "Phoenix.Template" => [],
+    "Phoenix.VerifiedRoutes" => []
   }
   # What a framework calls on a module it is handed: a supervisor's child, a
   # plug, an on_mount hook, a view (`render_errors` in config).
@@ -42,6 +53,8 @@ defmodule Cartographer.ElixirCallers do
 
     values = MapSet.new(parsed.values)
 
+    behaviours = behaviours(parsed, given.modules)
+
     entries = for e <- given.entrypoints, do: {e, Enum.filter(functions, &entry?(e, &1))}
 
     known =
@@ -50,7 +63,7 @@ defmodule Cartographer.ElixirCallers do
         f = exact.(c.module, c.name, c.arity),
         do: call(c.from, f, c.kind, if(c.quoted, do: "heuristic", else: "precise"), c.file, c.line)
       ) ++
-        callbacks(parsed, functions, values) ++
+        callbacks(functions, values, MapSet.new(parsed.impls), behaviours) ++
         for(r <- parsed.routed, n <- r.names, f <- find.(r.module, n, 0), do: call(r.from, f, "route", "precise", r.file, r.line)) ++
         for(m <- parsed.mfas, f <- find.(m.module, m.name, m.min), do: call(m.from, f, "mfa", "heuristic", m.file, m.name)) ++
         for({_, fs} <- entries, f <- fs, do: call(top(f), f, "entry", "precise", f.file, f.line))
@@ -62,13 +75,15 @@ defmodule Cartographer.ElixirCallers do
     # A LiveView's hooks and plugs get the module the router names.
     handed = for r <- parsed.routed, into: values, do: r.module
 
-    uncalled =
-      for f <- functions,
-          f.kind in @public and MapSet.member?(handed, module(f)),
-          not MapSet.member?(live, f.id) and not test?.(f.file),
-          do: f
+    {in_handed, others} =
+      functions
+      |> Enum.filter(&(&1.kind in @public and not MapSet.member?(live, &1.id) and not test?.(&1.file)))
+      |> Enum.split_with(&MapSet.member?(handed, module(&1)))
 
-    calls = located(known ++ possible(parsed, uncalled, test?), functions, given.root)
+    possible = possible(parsed, in_handed, test?)
+    named = MapSet.new(possible, & &1.to)
+    unnamed = Enum.reject(in_handed, &MapSet.member?(named, &1.id))
+    calls = located(known ++ possible ++ by_library(others ++ unnamed, behaviours), functions, given.root)
     tops = tops(calls, Map.new(given.modules, &{&1.id, &1}))
 
     notes =
@@ -100,29 +115,25 @@ defmodule Cartographer.ElixirCallers do
 
   # --- callbacks --------------------------------------------------------------
 
-  defp callbacks(parsed, functions, values) do
-    impls = MapSet.new(parsed.impls)
+  # What each module uses or names as a behaviour, with the functions that
+  # one calls on it; nil: unknown.
+  defp behaviours(parsed, modules) do
     own = Enum.group_by(parsed.callbacks, &elem(&1, 0), fn {_, name, arity} -> "#{name}/#{arity}" end)
-
-    behaviours =
-      Enum.group_by(
-        parsed.behaviours ++ Enum.map(parsed.uses, &{&1.module, used(&1)}),
-        &elem(&1, 0),
-        &elem(&1, 1)
-      )
+    own = Map.merge(Map.new(modules, &{&1.name, []}), own)
+    uses = parsed.behaviours ++ for(u <- parsed.uses, do: %{u | use: used(u)})
 
     # Worked out once per behaviour: most are used by many modules.
-    expected =
-      for b <- behaviours |> Map.values() |> Enum.concat() |> Enum.uniq(), into: %{} do
-        {b, Map.get(own, b) || Map.get(@callbacks, b) || runtime(b)}
-      end
+    callbacks = for b <- uses |> Enum.map(& &1.use) |> Enum.uniq(), into: %{}, do: {b, own[b] || @callbacks[b] || runtime(b)}
+    Enum.group_by(uses, & &1.module, &Map.put(&1, :callbacks, callbacks[&1.use]))
+  end
 
+  defp callbacks(functions, values, impls, behaviours) do
     for f <- functions,
         f.kind in @public,
         m = module(f),
         MapSet.member?(impls, f.id) or String.starts_with?(f.name, "__") or
           (f.name in @handed and MapSet.member?(values, m)) or
-          Enum.any?(Map.get(behaviours, m, []), &expected?(expected[&1], f)),
+          Enum.any?(Map.get(behaviours, m, []), &expected?(&1.callbacks || [], f)),
         do: call(top(f), f, "callback", "precise", f.file, f.line)
   end
 
@@ -140,9 +151,11 @@ defmodule Cartographer.ElixirCallers do
     # One atom per behaviour a project names: Mix.Task has none until loaded.
     module = String.to_atom(name)
 
-    if Code.ensure_loaded?(module) and function_exported?(module, :behaviour_info, 1),
-      do: for({n, a} <- module.behaviour_info(:callbacks), do: "#{n}/#{a}"),
-      else: []
+    cond do
+      not Code.ensure_loaded?(module) -> nil
+      function_exported?(module, :behaviour_info, 1) -> for {n, a} <- module.behaviour_info(:callbacks), do: "#{n}/#{a}"
+      true -> []
+    end
   end
 
   # --- possible calls ----------------------------------------------------------
@@ -169,6 +182,14 @@ defmodule Cartographer.ElixirCallers do
         others = Enum.reject(Map.get(named, f.name, []), &(elem(&1, 0) == f.id)),
         {from, file, line} <- [Enum.find_value(f.min_arity..f.arity, &dynamic[{f.name, &1}]) || List.first(others)],
         do: call(from, f, "possible", "candidate", file, line)
+  end
+
+  # A library this reader doesn't know may call any function of a module that
+  # uses it: the place is the `use`.
+  defp by_library(uncalled, behaviours) do
+    for f <- uncalled,
+        %{file: file, line: line} <- [Enum.find(Map.get(behaviours, module(f), []), &(&1.callbacks == nil))],
+        do: call(top(f), f, "possible", "candidate", file, line)
   end
 
   # --- lines and module-level functions -----------------------------------------

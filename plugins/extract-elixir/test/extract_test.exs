@@ -2108,5 +2108,41 @@ defmodule Cartographer.ElixirExtractTest do
                "entrypoints: App.Release.migrate/3 matches no function"
              ]
     end
+
+    test "a function a library's `use` may call isn't sure to be unused" do
+      doc =
+        extract("""
+        defmodule App.Scrubber do
+          use HtmlSanitizeEx
+          def scrub_attribute("mark", {"data-color", v}), do: {"data-color", v}
+        end
+        defmodule App.Cents do
+          @behaviour Ecto.Type
+          def cast(v), do: {:ok, v}
+          def used(v), do: v
+        end
+        defmodule App.Helper, do: defmacro __using__(_), do: nil
+        defmodule App.PageController do
+          use Phoenix.Controller
+          def action(conn, _), do: App.Cents.used(conn)
+          def spare(conn), do: conn
+        end
+        defmodule App.Item do
+          use Ecto.Schema
+          use App.Helper
+          use Bitwise
+          def spare(i), do: i
+        end
+        """)
+
+      assert callers(doc, "App.Scrubber.scrub_attribute/2") == [{"possible", "App.Scrubber.(top)/0"}]
+      assert %{line: 2} = Enum.find(doc.calls, &(&1.kind == "possible" and &1.to =~ "scrub_attribute"))
+      assert callers(doc, "App.Cents.cast/1") == [{"possible", "App.Cents.(top)/0"}]
+      # Called in a function body, so no guess is added.
+      assert callers(doc, "App.Cents.used/1") == []
+      assert callers(doc, "App.PageController.action/2") == [{"callback", "App.PageController.(top)/0"}]
+      assert callers(doc, "App.PageController.spare/1") == []
+      assert callers(doc, "App.Item.spare/1") == []
+    end
   end
 end

@@ -202,7 +202,7 @@ and `target`, and none is counted in `stats`.
 | `quoted` | by code a macro of the project writes where it is used. From the macro | `heuristic` |
 | `mfa` | by its module and name side by side: `{Mod, :fun, args}`, `apply(Mod, :fun, args)`, `use Mod, :fun` | `heuristic` |
 | `entry` | from outside the code, because `entrypoints` in the settings names it. From its module's `(top)/0` | `precise` |
-| `possible` | perhaps, and no code but tests calls it: its module is passed as a value, and its name is written as an atom or called on a value | `candidate` |
+| `possible` | perhaps, and no code but tests calls it: its module is passed as a value, and its name is written as an atom or called on a value; or its module uses a library the extractor doesn't know (the line is the `use`) | `candidate` |
 
 Module-level code (`@limit Limits.max()`) calls from its module's `(top)/0`,
 kind `top`. Code outside a module calls from `<path>.(top)/0`, which is in no
