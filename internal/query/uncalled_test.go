@@ -26,7 +26,11 @@ func newUncalled(t *testing.T, callers bool) *Q {
 			mod := repo + ":" + f[1]
 			if !modules[f[1]] {
 				modules[f[1]] = true
-				d.Modules = append(d.Modules, facts.Module{ID: mod, Name: f[1], File: f[0], Line: 1, Language: lang})
+				m := facts.Module{ID: mod, Name: f[1], File: f[0], Line: 1, Language: lang}
+				if lang == "go" {
+					m.Namespace = strings.Split(f[1], "/")
+				}
+				d.Modules = append(d.Modules, m)
 			}
 			d.Functions = append(d.Functions, facts.Function{ID: mod + "." + f[2] + "/0", Module: mod, Name: f[2], Kind: f[3], File: f[0], Line: i + 1})
 		}
@@ -109,13 +113,13 @@ main.go main dead function
 main.go main Server.Handle method
 main.go main handled function
 main.go main Handled function
-main.go lib Captured function
-main.go lib Started function
+main.go in/lib Captured function
+main.go in/lib Started function
 x_test.go main TestX function`, `
 main.Server.Handle call main.handled
 main.Server.Handle call main.Handled
-main.main capture lib.Captured
-main.init call lib.Started`),
+main.main capture in/lib.Captured
+main.init call in/lib.Started`),
 	}
 	b.Facts[0].Routes = []facts.Route{{ID: "shop:route:Shop.Router:GET /", Method: "GET", Path: "/", Handler: "shop:Shop.Cart.shown/0", File: "lib/a.ex", Line: 1}}
 	s, err := store.Open(":memory:")
@@ -147,6 +151,7 @@ only unused code: Shop.Cart.hidden Shop.Cart.island Shop.Cart.loop_a Shop.Cart.l
 		{UncalledOptions{Kinds: []string{"same-module", "same-context"}}, `only its own module: main.Handled Shop.Cart.checked_helper Shop.Cart.deep Shop.Cart.maybe_helper Shop.Cart.own Shop.Cart.toplevel
 only its own context: Shop.Cart.Item.nearby Shop.Cart.both`, 8},
 		{UncalledOptions{Repo: "api"}, "nobody calls it: main.dead", 1},
+		{UncalledOptions{Context: "in.lib"}, "", 0}, // as `context` names it; its module is in/lib
 		{UncalledOptions{Context: "Shop.Pay"}, "only unused code: Shop.Pay.test_helper", 0},
 		{UncalledOptions{Repo: "shop", Limit: 2, Offset: 1}, "nobody calls it: Shop.Cart.recursive\ncheck first: Shop.Cart.check", 2},
 	} {
@@ -186,6 +191,7 @@ func TestUncalledRefusesWhatItCannotJudge(t *testing.T) {
 		{false, UncalledOptions{}, "built by cartographer 0.7.7, which didn't record every caller: run `cartographer refresh`"},
 		{true, UncalledOptions{Repo: "shp"}, `no repository "shp" in this map (it has shop, api)`},
 		{true, UncalledOptions{Kinds: []string{"live"}}, `no group "live"`},
+		{true, UncalledOptions{Context: "Shop.Crat"}, `no context or module "Shop.Crat"`},
 	} {
 		d, _, err := newUncalled(t, c.callers).Uncalled(context.Background(), c.o)
 		if d != nil || err == nil || !strings.Contains(err.Error(), c.want) {

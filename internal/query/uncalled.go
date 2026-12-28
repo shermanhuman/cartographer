@@ -92,6 +92,10 @@ func (q *Q) Uncalled(ctx context.Context, o UncalledOptions) (*output.Doc, int, 
 	if err != nil {
 		return nil, 0, err
 	}
+	// A mistyped name isn't "nothing unused": a --max check would pass.
+	if o.Context != "" && !slices.ContainsFunc(fns, o.match) {
+		return nil, 0, fmt.Errorf("uncalled: no context or module %q with functions in this map (`cartographer find` shows its names)", o.Context)
+	}
 	by, next, err := q.whoCalls(ctx, fns)
 	if err != nil {
 		return nil, 0, err
@@ -109,7 +113,7 @@ func (q *Q) Uncalled(ctx context.Context, o UncalledOptions) (*output.Doc, int, 
 
 func (o UncalledOptions) match(f *judged) bool {
 	return (o.Repo == "" || f.Repo == o.Repo) &&
-		(o.Context == "" || f.context == o.Context || f.moduleName == o.Context || strings.HasPrefix(f.moduleName, o.Context+"."))
+		(o.Context == "" || f.context == "ctx:"+f.Repo+":"+o.Context || f.moduleName == o.Context || strings.HasPrefix(f.moduleName, o.Context+"."))
 }
 
 // group is the function's group, or "" for one with a real caller.
