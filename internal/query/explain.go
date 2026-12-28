@@ -242,7 +242,8 @@ func (q *Q) EntryPoints(ctx context.Context) ([]EntryPoint, error) {
 }
 
 // candidates are a repo's named non-test functions with no in-repo
-// caller, leaving out anonymous functions, file top-levels and trait-impl
+// caller (a framework calling it, or a call that may happen, is where a flow
+// starts), leaving out anonymous functions, file top-levels and trait-impl
 // methods (D28).
 func (q *Q) candidates(ctx context.Context, repo string) ([]EntryPoint, error) {
 	rows, err := q.S.DB.QueryContext(ctx, `
@@ -251,7 +252,8 @@ func (q *Q) candidates(ctx context.Context, repo string) ([]EntryPoint, error) {
 	    LEFT JOIN files fl ON fl.snapshot_id = f.snapshot_id AND fl.repo = f.repo AND fl.path = f.file
 	   WHERE f.snapshot_id = ?1 AND f.repo = ?2 AND f.test = 0 AND NOT `+TestCode("fl", "f.file")+`
 	     AND f.name NOT GLOB 'anonymous@*' AND f.name != '(top)' AND instr(f.id, '[impl ') = 0
-	     AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.snapshot_id = f.snapshot_id AND e.to_id = f.id AND e.repo = f.repo)
+	     AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.snapshot_id = f.snapshot_id AND e.to_id = f.id AND e.repo = f.repo
+	       AND e.kind NOT IN ('callback', 'entry', 'possible'))
 	   ORDER BY f.id`, q.Snapshot, repo)
 	if err != nil {
 		return nil, err

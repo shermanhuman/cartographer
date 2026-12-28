@@ -54,6 +54,9 @@ type Settings struct {
 	// SourceRoots are passed to the Elixir and JavaScript extractors alike:
 	// setting it for one replaces both defaults (lib, assets/js).
 	SourceRoots []string `toml:"source_roots"`
+	// Entrypoints are Elixir functions called from outside the code (a
+	// release's eval, a console): Mod.fun, Mod.fun/2 or Mod.prefix*.
+	Entrypoints []string `toml:"entrypoints"`
 	// Images are the container image names (last path segment, no tag) this
 	// repo builds, for linking deployments to it.
 	Images []string `toml:"images"`
@@ -205,8 +208,16 @@ func ParseSettings(b []byte, self string) (*Settings, error) {
 			return nil, fmt.Errorf("source_roots: %q must be a relative path inside the repo", r)
 		}
 	}
+	for _, e := range s.Entrypoints {
+		if !entrypointRe.MatchString(e) {
+			return nil, fmt.Errorf("entrypoints: %q must be Mod.fun, Mod.fun/2 or Mod.prefix*", e)
+		}
+	}
 	return &s, nil
 }
+
+// entrypointRe is a module, then a function, its arity or a prefix and *.
+var entrypointRe = regexp.MustCompile(`^([A-Z]\w*\.)+([a-z_]\w*([?!]?(/\d+)?|\*)|\*)$`)
 
 // MemberList is the anchor's member list with the anchor itself included
 // (first when it isn't listed).

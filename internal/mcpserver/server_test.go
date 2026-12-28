@@ -52,7 +52,7 @@ func TestToolsListedWithShortDescriptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"map_status": true, "map_find": true, "map_entity": true, "map_callers": true, "map_callees": true, "map_impact": true, "map_path": true, "map_table": true, "map_context": true}
+	want := map[string]bool{"map_status": true, "map_find": true, "map_entity": true, "map_callers": true, "map_callees": true, "map_impact": true, "map_path": true, "map_table": true, "map_context": true, "map_uncalled": true}
 	for _, tool := range res.Tools {
 		delete(want, tool.Name)
 		if len(tool.Description) > 300 {
@@ -125,6 +125,17 @@ func TestNegativePagingDoesNotCrash(t *testing.T) {
 	// The server is still alive.
 	if _, isErr := call(t, cs, "map_status", map[string]any{}); isErr {
 		t.Error("server died")
+	}
+}
+
+func TestUncalledTool(t *testing.T) {
+	cs := session(t, true)
+	const row = "FN shop-app:Shop.Billing.charge/2"
+	if out, isErr := call(t, cs, "map_uncalled", map[string]any{"repo": "shop-app"}); isErr || !strings.Contains(out, row) {
+		t.Errorf("(%v)\n%s", isErr, out)
+	}
+	if out, isErr := call(t, cs, "map_uncalled", map[string]any{"kinds": []string{"same-module"}}); isErr || strings.Contains(out, row) {
+		t.Errorf("(%v)\n%s", isErr, out)
 	}
 }
 

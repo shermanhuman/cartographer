@@ -216,6 +216,27 @@ func TestNegativeOffsetCLI(t *testing.T) {
 	}
 }
 
+// --max exits non-zero only above the limit, after printing the list.
+func TestUncalledMax(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "carto.db")
+	fixture, _ := filepath.Abs("../../testdata/workspace-mini/snapshot")
+	t.Chdir(t.TempDir())
+	cli(t, db, "import", fixture)
+	const row = "FN shop-app:Shop.Billing.charge/2"
+	for _, args := range []string{"uncalled", "uncalled --max 2", "uncalled --kind same-module --max 0"} {
+		if out := cli(t, db, strings.Fields(args)...); strings.Contains(args, "kind") == strings.Contains(out, row) {
+			t.Errorf("%s:\n%s", args, out)
+		}
+	}
+	for args, want := range map[string]string{"--max 0": "more than --max 0", "--kind live": `no group "live"`} {
+		var out bytes.Buffer
+		err := run(context.Background(), append(strings.Fields("uncalled "+args), "--db", db), &out)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(args, "max") != strings.Contains(out.String(), row) {
+			t.Errorf("%s: %v\n%s", args, err, out.String())
+		}
+	}
+}
+
 // #19 (F4-n2): pull prints the user config entries Load ignored, not only
 // the next query.
 func TestPullPrintsConfigWarnings(t *testing.T) {

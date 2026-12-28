@@ -77,6 +77,10 @@ type Manifest struct {
 	Inventory    []Inventory       `json:"inventory,omitempty"`
 	Tools        map[string]string `json:"tools,omitempty"` // tool -> resolved version
 	InputsDigest string            `json:"inputs_digest,omitempty"`
+	// Callers says the extractors recorded callers outside function bodies
+	// too (callbacks, module-level code, tests), so a function without one
+	// is uncalled. Maps built before v0.8 lack it.
+	Callers bool `json:"callers,omitempty"`
 	// Images maps a container image name (the last path segment, no tag)
 	// to the repo that builds it, where they differ.
 	Images map[string]string `json:"images,omitempty"`
