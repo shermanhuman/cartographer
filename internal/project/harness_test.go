@@ -23,6 +23,9 @@ func TestMain(m *testing.M) {
 	os.Setenv("CARTOGRAPHER_CONFIG", filepath.Join(dir, "config.toml"))
 	os.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
 	os.Setenv("CARTOGRAPHER_STATE", filepath.Join(dir, "state"))
+	// Inherited git settings would override the config files tests write.
+	os.Unsetenv("GIT_CONFIG_COUNT")
+	os.Unsetenv("GIT_CONFIG_PARAMETERS")
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

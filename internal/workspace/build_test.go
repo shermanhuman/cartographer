@@ -423,6 +423,29 @@ func TestArchiveErrorDoesNotHang(t *testing.T) {
 	}
 }
 
+// git pads an archive past the end marker the tar reader stops at. A user
+// with many open pipes gets small ones, so the padding must be read too: here
+// it is more than any default pipe holds.
+func TestArchiveReadsAllOfGitsOutput(t *testing.T) {
+	repo := t.TempDir()
+	run(t, repo, "git", "init", "-q")
+	commit(t, repo, "a.go")
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "git"), "#!/bin/sh\n'"+git+"' \"$@\" && exec head -c 2000000 /dev/zero\n")
+	os.Chmod(filepath.Join(bin, "git"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	files, err := archive(ctx, repo, "HEAD", t.TempDir())
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files = %v, err = %v", files, err)
+	}
+}
+
 func commit(t *testing.T, repo, file string) string {
 	t.Helper()
 	write(t, filepath.Join(repo, file), "// "+file+"\n")
