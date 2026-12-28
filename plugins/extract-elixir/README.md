@@ -24,7 +24,7 @@ mise exec -- elixir plugins/extract-elixir/extract.exs \
 | `--repo` | required | Repository name; ids are `<repo>:<Module>` and `<repo>:<Module>.<fun>/<arity>`. |
 | `--root` | required | Directory to read. No git operations; the core passes a `git archive` snapshot. |
 | `--revision` | none | Copied to `revision`. |
-| `--source-roots` | `lib` | Comma-separated directories (relative to root) whose `.ex`/`.exs` files are parsed. Beside a root named `lib`, `test`, `config`, `priv/repo` and `scripts` are read too, and the repository's own `config` and `scripts`, for the calls in them. Paths are literal (no globbing); symlinks are never followed; dot-files and dot-directories are skipped. |
+| `--source-roots` | `lib` | Comma-separated directories (relative to root) whose `.ex`/`.exs` files are parsed. Beside a root named `lib`, `test`, `config`, `priv/repo` and `scripts` are read too, and the repository's own `config` and `scripts`, for the calls in them: what those files define isn't listed. Paths are literal (no globbing); symlinks are never followed; dot-files and dot-directories are skipped. |
 | `--schema-facts` | none | A facts document from `extract-postgres-schema`. Enables `table_refs`. |
 | `--entrypoints` | none | Comma-separated functions called from outside the code: `Mod.fun`, `Mod.fun/2`, `Mod.prefix*`. |
 | `--ref-roots` | `lib,priv/repo/migrations,scripts` | Directories scanned for table names (`.ex .exs .sql .sh`). |

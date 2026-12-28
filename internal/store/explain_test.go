@@ -85,6 +85,10 @@ func TestModuleSummaryStaleness(t *testing.T) {
 	}{
 		{"unchanged", nil, StatusGenerated},
 		{"its function changed", setFingerprint("shop-app:Shop.Orders.create/2", "h2-edited"), StatusStale},
+		{"its own code calls something", func(b *bundle.Bundle) {
+			d := b.Facts[0]
+			d.Functions = append(d.Functions, facts.Function{ID: orders + ".(top)/0", Module: orders, Name: "(top)", Kind: "top", File: d.Functions[0].File})
+		}, StatusGenerated},
 		{"another module's function changed", setFingerprint("shop-app:Shop.Billing.charge/2", "h3-edited"), StatusGenerated},
 	}
 	for _, c := range cases {

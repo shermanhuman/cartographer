@@ -135,11 +135,11 @@ defmodule Cartographer.ElixirSource do
         "not parsed: the atom table is past its budget (#{budget} of #{:erlang.system_info(:atom_limit)})"
       )
     else
-      parse_source(acc, source, relative, repo, Keyword.get(opts, :helpers, %{}))
+      parse_source(acc, source, relative, repo, Keyword.get(opts, :helpers, %{}), opts[:calls_only] == true)
     end
   end
 
-  defp parse_source(acc, source, relative, repo, helpers) do
+  defp parse_source(acc, source, relative, repo, helpers, calls_only) do
     env = %{
       module: nil,
       aliases: %{},
@@ -151,6 +151,8 @@ defmodule Cartographer.ElixirSource do
       repo: repo,
       caller: nil,
       helpers: helpers,
+      # A file read only for its calls: they all come from the file itself.
+      calls_only: calls_only,
       # Inside a quote, and after an @impl (`:all` in a defimpl).
       quoted: false,
       impl: false
@@ -173,7 +175,8 @@ defmodule Cartographer.ElixirSource do
       {:ok, ast} ->
         {_, file_acc} = walk(ast, env, new())
         names = for n <- Enum.uniq(file_acc.names), do: Map.put(n, :file, relative)
-        merge(acc, prune_http(%{file_acc | names: names, values: Enum.uniq(file_acc.values)}))
+        file_acc = %{file_acc | names: names, values: Enum.uniq(file_acc.values)}
+        merge(acc, if(calls_only, do: Map.take(file_acc, [:outside, :values, :names, :mfas]), else: prune_http(file_acc)))
 
       {:error, reason} ->
         note(acc, "parse_error", relative, parse_message(reason))
@@ -595,7 +598,7 @@ defmodule Cartographer.ElixirSource do
             do: handler(acc, env, fid, args, guards, body, meta),
             else: acc
 
-        next = %{env | caller: fid}
+        next = if env.calls_only, do: env, else: %{env | caller: fid}
         # `to: Mod` hands no module around: the delegate call is below.
         {_, acc} = if kind == :defdelegate, do: {env, acc}, else: walk(body, next, acc)
         {_, acc} = walk(args, next, acc)
@@ -1671,6 +1674,7 @@ defmodule Cartographer.ElixirSource do
 
   # The function whose code this is. A module's own code has a made-up one,
   # and so has a script's or a configuration's, by its file.
+  defp from(%{calls_only: true} = env), do: "#{env.repo}:#{env.file}.(top)/0"
   defp from(%{caller: nil} = env), do: "#{env.repo}:#{env.module || env.file}.(top)/0"
   defp from(env), do: env.caller
 

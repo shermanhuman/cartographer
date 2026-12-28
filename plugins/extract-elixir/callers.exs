@@ -23,7 +23,7 @@ defmodule Cartographer.ElixirCallers do
   @public ~w(def defmacro defdelegate)
 
   @doc """
-  `{calls, top_functions, script_modules, notes}`, from the parsed sources
+  `{calls, top_functions, notes}`, from the parsed sources
   and the document's `:modules` and `:functions`. `:outside` are the
   module-level and quoted calls that name a function here, `:called` what the
   function bodies call, `:entrypoints` the settings' patterns, `:root` the
@@ -69,13 +69,13 @@ defmodule Cartographer.ElixirCallers do
           do: f
 
     calls = located(known ++ possible(parsed, uncalled, test?), functions, given.root)
-    {tops, scripts} = tops(calls, Map.new(given.modules, &{&1.id, &1}))
+    tops = tops(calls, Map.new(given.modules, &{&1.id, &1}))
 
     notes =
       for {e, []} <- entries,
           do: %{kind: "entrypoint_not_found", message: "entrypoints: #{e} matches no function"}
 
-    {calls, tops, scripts, notes}
+    {calls, tops, notes}
   end
 
   defp module(f), do: f.module |> String.split(":", parts: 2) |> List.last()
@@ -201,39 +201,16 @@ defmodule Cartographer.ElixirCallers do
   defp top(f), do: "#{f.module}.(top)/0"
 
   # `Mod.(top)/0` for each module whose own code calls something, and
-  # `path.(top)/0` with a module of its own for code in none. Its fingerprint
-  # follows what it calls.
+  # `path.(top)/0`, in no module, for a file's.
   defp tops(calls, modules) do
-    calls
-    |> Enum.filter(&String.ends_with?(&1.from, ".(top)/0"))
-    |> Enum.group_by(& &1.from, & &1.to)
-    |> Enum.sort()
-    |> Enum.map(fn {id, to} ->
-      mid = String.replace_suffix(id, ".(top)/0", "")
-      module = Map.get_lazy(modules, mid, fn -> script(mid) end)
-      hash = :crypto.hash(:sha256, to |> Enum.uniq() |> Enum.sort() |> Enum.join("\n"))
+    for id <- calls |> Enum.map(& &1.from) |> Enum.uniq() |> Enum.sort(), String.ends_with?(id, ".(top)/0") do
+      owner = String.replace_suffix(id, ".(top)/0", "")
+      top = %{id: id, name: "(top)", arity: 0, min_arity: 0, kind: "top"}
 
-      top = %{
-        id: id,
-        module: mid,
-        name: "(top)",
-        arity: 0,
-        min_arity: 0,
-        kind: "top",
-        file: module.file,
-        line: module.line,
-        clauses: [module.line],
-        fingerprint: Base.encode16(hash, case: :lower)
-      }
-
-      {top, if(not is_map_key(modules, mid), do: module)}
-    end)
-    |> Enum.unzip()
-    |> then(fn {tops, scripts} -> {tops, Enum.reject(scripts, &is_nil/1)} end)
-  end
-
-  defp script(id) do
-    [_, file] = String.split(id, ":", parts: 2)
-    %{id: id, name: file, namespace: Path.split(file), file: file, line: 1, language: "elixir"}
+      case modules do
+        %{^owner => m} -> Map.merge(top, %{module: owner, file: m.file, line: m.line, clauses: [m.line]})
+        _ -> Map.merge(top, %{file: owner |> String.split(":", parts: 2) |> List.last(), line: 1, clauses: [1]})
+      end
+    end
   end
 end

@@ -89,8 +89,7 @@ defmodule Cartographer.ElixirExtractTest do
                "shop:Shop.Format",
                "shop:Shop.Orders",
                "shop:Shop.Orders.Order",
-               "shop:Shop.OrdersTest",
-               "shop:Shop.Repo.Migrations.CreateOrders"
+               "shop:Shop.OrdersTest"
              ]
 
       assert Enum.find(doc.modules, &(&1.name == "Shop.Orders.Order")).namespace ==
@@ -112,7 +111,7 @@ defmodule Cartographer.ElixirExtractTest do
       assert fun(doc, "Shop.Orders.validate/1").kind == "defp"
       assert fun(doc, "Shop.Orders.refund/1").kind == "defdelegate"
       assert fun(doc, "Shop.OrdersTest.sample/0").file == "test/shop/orders_test.exs"
-      assert Enum.all?(doc.functions, &(&1.fingerprint =~ ~r/\A[0-9a-f]{64}\z/))
+      assert Enum.all?(doc.functions, &(&1.kind == "top" or &1.fingerprint =~ ~r/\A[0-9a-f]{64}\z/))
       # Generated definitions are notes, not functions.
       refute Enum.any?(doc.functions, &(&1.name in ["kg", "lb"]))
 
@@ -721,11 +720,11 @@ defmodule Cartographer.ElixirExtractTest do
       assert new != old
       File.write!(path, new)
       doc = build(repo: "shop", root: root)
-      Map.new(doc.functions, &{&1.id, &1.fingerprint})
+      Map.new(doc.functions, &{&1.id, &1[:fingerprint]})
     end
 
     test "survive whitespace and comment edits, change with the body" do
-      base = Map.new(fixture_doc().functions, &{&1.id, &1.fingerprint})
+      base = Map.new(fixture_doc().functions, &{&1.id, &1[:fingerprint]})
 
       reformatted =
         fingerprints(fn text ->
@@ -804,7 +803,7 @@ defmodule Cartographer.ElixirExtractTest do
       json = ElixirFacts.encode(doc)
       assert String.valid?(json)
       decoded = JSON.decode!(json)
-      assert Enum.map(decoded["functions"], & &1["id"]) == ["fixture:Latin1.name/0", "fixture:M.change/0"]
+      assert Enum.map(decoded["functions"], & &1["id"]) == ["fixture:Latin1.name/0"]
 
       assert for(%{"kind" => "invalid_utf8", "file" => file} <- decoded["notes"], do: file) ==
                ["lib/latin1.ex", "priv/repo/migrations/1_orders.exs"]
@@ -1803,10 +1802,17 @@ defmodule Cartographer.ElixirExtractTest do
       assert [%{precision: "heuristic"}] = for(c <- doc.calls, c.kind == "quoted", do: c)
       assert [%{kind: "remote"}] = from(doc, "App.watch/1", "clean")
       # A test's call doesn't rule out a possible one; a name only a test writes counts too.
-      assert callers(doc, "App.Tested.go/0") == [{"possible", "App.plan/0"}, {"remote", "AppTest.(top)/0"}]
-      assert callers(doc, "App.Tested.stop/0") == [{"possible", "App.plan/0"}]
-      assert callers(doc, "App.Tested.noted/0") == [{"possible", "AppTest.note/0"}]
-      assert callers(doc, "AppTest.note/0") == []
+      assert callers(doc, "App.Tested.go/0") == [{"possible", "App.plan/0"}, {"remote", "board/test/app_test.exs.(top)/0"}]
+      assert callers(doc, "App.Tested.stop/0") == [{"possible", "App.plan/0"}, {"remote", "board/test/app_test.exs.(top)/0"}]
+      assert callers(doc, "App.Tested.noted/0") == [{"possible", "board/test/app_test.exs.(top)/0"}]
+      # What such a file defines stays out of the map, unless the settings list its folder.
+      assert for(m <- doc.modules, not String.starts_with?(m.file, "board/lib/"), do: m) == []
+      assert for(f <- doc.functions, not String.starts_with?(f.file, "board/lib/"), uniq: true, do: {f.name, f[:module], f[:fingerprint]}) == [{"(top)", nil, nil}]
+      listed = project(files, source_roots: ["board/lib", "board/test"])
+      assert listed.files == doc.files
+      assert callers(listed, "App.Tested.go/0") == [{"possible", "App.plan/0"}, {"remote", "AppTest.(top)/0"}]
+      assert callers(listed, "App.Tested.noted/0") == [{"possible", "AppTest.note/0"}]
+      assert callers(listed, "AppTest.note/0") == []
       assert callers(doc, "App.Hook.attach/1") == [{"capture", "board/config/config.exs.(top)/0"}]
       assert callers(doc, "App.Backfill.run/0") == [{"remote", "board/scripts/backfill.exs.(top)/0"}]
       assert callers(doc, "App.Backfill.all/0") == [{"remote", "scripts/all.exs.(top)/0"}]
@@ -1825,8 +1831,6 @@ defmodule Cartographer.ElixirExtractTest do
                "config/config.exs" => "config"
              }
 
-      # Settings that already name the test folder read it once.
-      assert project(files, source_roots: ["board/lib", "board/test"]) == doc
     end
 
     test "callbacks have a caller; another public function of the module doesn't" do

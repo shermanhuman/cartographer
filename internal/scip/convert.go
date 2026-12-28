@@ -433,7 +433,8 @@ func (c *conv) functions() {
 				continue
 			}
 			f.f.MinArity = f.f.Arity
-			f.f.Fingerprint = fingerprint(d.src[body.start:body.end])
+			sum := sha256.Sum256(d.src[body.start:body.end])
+			f.f.Fingerprint = hex.EncodeToString(sum[:8])
 			if _, dup := c.fnBySym[n]; dup {
 				continue
 			}
@@ -503,14 +504,8 @@ func (c *conv) top(d *doc, off int) *fn {
 	c.tops[f.f.ID] = f
 	f.f.ID = c.opt.Repo + ":" + f.f.ID
 	f.f.Module = c.opt.Repo + ":" + f.key.id
-	f.f.Fingerprint = fingerprint(d.src)
 	c.list(f)
 	return f
-}
-
-func fingerprint(src []byte) string {
-	sum := sha256.Sum256(src)
-	return hex.EncodeToString(sum[:8])
 }
 
 // descName is the name in a symbol's last descriptor.

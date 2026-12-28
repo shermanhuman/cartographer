@@ -44,7 +44,8 @@ validator: `internal/facts`. Check a plugin's output with
   (Erlang's maximum arity); documents outside that range are rejected.
   Extractors for languages without that limit clamp to 255.
 - `functions[].fingerprint` is an opaque hash of the function's source.
-  Annotations that cite a function go stale when its fingerprint changes.
+  Annotations that cite a function go stale when its fingerprint changes. A
+  function without one, such as a `(top)`, counts in no module's fingerprint.
 
 ## Ids
 
@@ -184,8 +185,7 @@ not a capture.
 Code outside any function (a Go `var handlers = …`, a Rust `static`) calls
 and captures from its package's `(top)/0` (in Rust, its module's), kind
 `top`. It is listed only when that code names a function of the repository,
-in the first file (by path) that does, at line 1; its fingerprint is that
-file's. A Go package's own test files have a separate one,
+in the first file (by path) that does, at line 1. A Go package's own test files have a separate one,
 `(top)[test]/0`. It also stands for a body whose function isn't listed: a
 Go package's second `init`, `func _()`, a Rust procedural macro.
 Package-level code is left out of `stats`.
@@ -204,9 +204,11 @@ and `target`, and none is counted in `stats`.
 | `entry` | from outside the code, because `entrypoints` in the settings names it. From its module's `(top)/0` | `precise` |
 | `possible` | perhaps, and no code but tests calls it: its module is passed as a value, and its name is written as an atom or called on a value | `candidate` |
 
-Module-level code (`@limit Limits.max()`), tests, configuration and scripts
-call from a `(top)/0` of kind `top`: the module's, or, for code outside a
-module, `<path>.(top)/0`.
+Module-level code (`@limit Limits.max()`) calls from its module's `(top)/0`,
+kind `top`. Code outside a module calls from `<path>.(top)/0`, which is in no
+module. So does everything in a file read only for its calls: `test`,
+`config`, `priv/repo` and `scripts` beside a `lib`, where the source roots
+don't name them. What such a file defines isn't listed.
 
 ### Routes
 

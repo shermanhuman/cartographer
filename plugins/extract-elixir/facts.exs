@@ -39,20 +39,26 @@ defmodule Cartographer.ElixirFacts do
     root = opts |> Keyword.fetch!(:root) |> Path.expand()
     source_roots = Keyword.get(opts, :source_roots) || ["lib"]
     apps = for r <- source_roots, Path.basename(r) == "lib", do: Path.dirname(r)
-    source_roots = Enum.uniq(source_roots ++ beside_lib(root, apps))
     ref_roots = Keyword.get(opts, :ref_roots) || ["lib", "priv/repo/migrations", "scripts"]
 
     {sources, skipped} = list_files(root, source_roots, ~w(.ex .exs))
     {heex_files, _} = list_files(root, source_roots, ~w(.heex))
+    # Read only for the calls in them; what they define stays out of the map.
+    {beside, _} = list_files(root, beside_lib(root, apps), ~w(.ex .exs))
+    beside = beside -- sources
     # Evidence for library calls (map-coverage-2): nil hex_cache reads no
     # dependency source, only the runtime. Read first, while there is little
     # in memory to collect around.
     ev = ElixirDeps.load(root, sources ++ heex_files, opts[:hex_cache])
-    helpers = use_helpers(root, sources)
-    parse = fn acc, text, rel -> ElixirSource.parse(acc, text, rel, repo, helpers: helpers) end
+    helpers = use_helpers(root, sources ++ beside)
+    calls_only = MapSet.new(beside)
+
+    parse = fn acc, text, rel ->
+      ElixirSource.parse(acc, text, rel, repo, helpers: helpers, calls_only: MapSet.member?(calls_only, rel))
+    end
 
     parsed =
-      Enum.reduce(sources, ElixirSource.new(), fn rel, acc ->
+      Enum.reduce(sources ++ beside, ElixirSource.new(), fn rel, acc ->
         case File.read(Path.join(root, rel)) do
           {:ok, text} ->
             if String.valid?(text) do
@@ -92,7 +98,7 @@ defmodule Cartographer.ElixirFacts do
     {http_refs, http_skipped} = ElixirHTTP.refs(parsed.clauses, classified, functions, parsed.attrs)
     browser = events(parsed, classified, functions, repo)
 
-    {more_calls, tops, scripts, entry_notes} =
+    {more_calls, tops, entry_notes} =
       ElixirCallers.calls(parsed, %{
         modules: modules,
         functions: functions,
@@ -120,7 +126,7 @@ defmodule Cartographer.ElixirFacts do
       end
 
     files =
-      (sources ++ heex_files ++ ref_files)
+      (sources ++ beside ++ heex_files ++ ref_files)
       |> Enum.uniq()
       |> Enum.sort()
       |> Enum.map(&%{path: &1, language: language(&1), category: category(&1, apps)})
@@ -136,7 +142,7 @@ defmodule Cartographer.ElixirFacts do
       repo: repo,
       revision: opts[:revision],
       files: files,
-      modules: modules ++ scripts,
+      modules: modules,
       functions: functions ++ tops,
       calls: calls ++ more_calls,
       table_refs: refs,
@@ -954,6 +960,7 @@ defmodule Cartographer.ElixirFacts do
             repo: repo,
             caller: fid,
             helpers: helpers,
+            calls_only: false,
             quoted: false,
             impl: false
           }

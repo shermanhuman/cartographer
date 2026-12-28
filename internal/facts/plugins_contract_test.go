@@ -87,7 +87,7 @@ func TestElixirPluginContract(t *testing.T) {
 		}
 	}
 	for i, f := range d.Functions {
-		if f.Fingerprint == "" || len(f.Clauses) == 0 {
+		if f.Fingerprint == "" && f.Kind != "top" || len(f.Clauses) == 0 {
 			t.Errorf("functions[%d] %s: missing fingerprint or clauses", i, f.ID)
 		}
 	}

@@ -393,8 +393,8 @@ func TestConvertGoPackageLevel(t *testing.T) {
 	for _, f := range d.Functions {
 		if f.Name == "(top)" {
 			tops = append(tops, fmt.Sprintf("%s %s %s %s:%d", f.ID, f.Module, f.Kind, f.File, f.Line))
-			if f.Fingerprint == "" {
-				t.Errorf("%s has no fingerprint", f.ID)
+			if f.Fingerprint != "" {
+				t.Errorf("%s has a fingerprint: explanations of its module would go stale", f.ID)
 			}
 		}
 	}

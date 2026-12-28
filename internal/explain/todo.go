@@ -548,7 +548,7 @@ type modRow struct {
 
 func modulesOf(ctx context.Context, q *query.Q) ([]modRow, error) {
 	fns := map[string][]string{}
-	frows, err := q.S.DB.QueryContext(ctx, `SELECT module, id FROM functions WHERE snapshot_id = ? ORDER BY module, line, id`, q.Snapshot)
+	frows, err := q.S.DB.QueryContext(ctx, `SELECT module, id FROM functions WHERE snapshot_id = ? AND fingerprint != '' ORDER BY module, line, id`, q.Snapshot)
 	if err != nil {
 		return nil, err
 	}
