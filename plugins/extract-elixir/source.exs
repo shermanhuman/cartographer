@@ -476,6 +476,12 @@ defmodule Cartographer.ElixirSource do
     end
   end
 
+  # A doc's `#{Cart.max()}` runs when the module compiles.
+  defp walk({:@, _, [{attr, _, [{:<<>>, _, _} = text]}]}, env, acc) when attr in [:doc, :moduledoc, :typedoc] do
+    {_, acc} = walk(text, env, acc)
+    {env, acc}
+  end
+
   defp walk({:@, _, [{attr, _, [_]}]}, env, acc) when attr in @type_attrs, do: {env, acc}
 
   # A module attribute holding literal strings (`@events ~w(a b)`), which a

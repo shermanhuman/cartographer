@@ -1734,6 +1734,7 @@ defmodule Cartographer.ElixirExtractTest do
         "board/lib/app.ex" => """
         defmodule App do
           @limit App.Limits.max()
+          @doc "At most \#{App.Limits.shown()}."
           @spec typed(integer) :: App.Limits.unused()
           defmacro watch(name) do
             quote do
@@ -1745,6 +1746,7 @@ defmodule Cartographer.ElixirExtractTest do
         end
         defmodule App.Limits do
           def max, do: 1
+          def shown, do: 1
           def unused, do: 2
         end
         defmodule App.Log, do: def write(x), do: x
@@ -1766,6 +1768,7 @@ defmodule Cartographer.ElixirExtractTest do
       doc = project(files, source_roots: ["board/lib"])
 
       assert callers(doc, "App.Limits.max/0") == [{"remote", "App.(top)/0"}]
+      assert callers(doc, "App.Limits.shown/0") == [{"remote", "App.(top)/0"}]
       assert callers(doc, "App.Log.write/1") == [{"quoted", "App.watch/1"}]
       assert [%{kind: "remote"}] = from(doc, "App.watch/1", "clean")
       assert callers(doc, "App.Tested.go/0") == [{"remote", "AppTest.(top)/0"}]
