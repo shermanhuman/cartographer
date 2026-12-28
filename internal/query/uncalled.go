@@ -13,7 +13,7 @@ import (
 // are listed unless Kinds names others; the last two are only counted.
 const (
 	groupDead        = "dead"         // nobody calls it
-	groupCheck       = "check"        // only a possible call at runtime
+	groupCheck       = "check"        // only a possible call at runtime, and perhaps tests
 	groupTestOnly    = "test-only"    // only tests call it
 	groupIsland      = "island"       // only unused code calls it
 	groupSameModule  = "same-module"  // only its own module calls it
@@ -300,6 +300,9 @@ func (q *Q) uncalledDoc(ctx context.Context, o UncalledOptions, groups map[strin
 		line := fmt.Sprintf("  FN %s  %s", r.f.ID, q.Loc(r.f.Repo, r.f.File, r.f.Line))
 		if c := by[r.f.ID]; c != nil && c.possible != "" {
 			line += "  may be called at " + c.possible
+			if c.tests {
+				line += ", and tests call it"
+			}
 		}
 		d.L("%s", line)
 	}

@@ -67,6 +67,7 @@ Shop.Cart.callback possible Shop.Cart.check
 Shop.Cart.check remote Shop.Pay.used
 Shop.Cart.check local Shop.Cart.checked_helper
 Shop.Help.unused remote Shop.Cart.tested
+Shop.Help.unused remote Shop.Cart.check
 Shop.Cart.dead local Shop.Cart.island
 Shop.Cart.loop_a local Shop.Cart.loop_b
 Shop.Cart.loop_b local Shop.Cart.loop_a
@@ -141,7 +142,7 @@ only its own context: Shop.Cart.Item.nearby`, 5},
 
 	out := render(t)(first(q.Uncalled(context.Background(), UncalledOptions{})))
 	has(t, out, "uncalled in every repository: 3 nobody calls it · 1 check first · 1 only tests · 3 only unused code · 4 only its own module · 1 only its own context",
-		"not judged: Go methods 1", "Shop.Cart.dead/0  lib/a.ex:1", "may be called at ")
+		"not judged: Go methods 1", "Shop.Cart.dead/0  lib/a.ex:1", "may be called at ", ", and tests call it")
 	out = render(t)(first(q.Uncalled(context.Background(), UncalledOptions{Limit: 2})))
 	has(t, out, "+6 more: offset=2")
 }

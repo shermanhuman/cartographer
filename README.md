@@ -233,7 +233,7 @@ Elixir functions and the Go functions that have no real caller, by group:
 | Group (`--kind`) | The function |
 |---|---|
 | `dead` | nobody calls it |
-| `check` | nobody calls it by name, but its module is passed around and its name is written down where a call at runtime could use it: the row says where. Read that line first |
+| `check` | no code but tests calls it by name, but its module is passed around and its name is written down where a call at runtime could use it: the row says where, and whether tests call it. Read that line first |
 | `test-only` | only tests call it |
 | `island` | only unused code calls it |
 | `same-module` | only its own module calls it: it could be private |

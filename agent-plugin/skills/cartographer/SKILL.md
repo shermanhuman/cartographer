@@ -66,7 +66,8 @@ lists with `limit`/`offset`.
 real caller (`kinds`; the last two only when named):
 
 - `dead`: nobody calls it.
-- `check`: a call at runtime may reach it; read the line the row cites.
+- `check`: only a call at runtime may reach it, and perhaps tests; read the
+  line the row cites.
 - `test-only`: only tests call it.
 - `island`: only unused code calls it.
 - `same-module`, `same-context`: only its own module or context calls it, so
