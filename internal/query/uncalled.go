@@ -71,9 +71,13 @@ func (q *Q) Uncalled(ctx context.Context, o UncalledOptions) (*output.Doc, int, 
 		}
 		return nil, 0, fmt.Errorf("uncalled: this map was built by cartographer %s, which didn't record every caller: run `cartographer refresh`", by)
 	}
+	var names []string
+	for _, g := range uncalledGroups {
+		names = append(names, g.name)
+	}
 	for _, k := range o.Kinds {
-		if !slices.ContainsFunc(uncalledGroups, func(g struct{ name, title string }) bool { return g.name == k }) {
-			return nil, 0, fmt.Errorf("uncalled: no group %q (want dead, check, test-only, island, same-module or same-context)", k)
+		if !slices.Contains(names, k) {
+			return nil, 0, fmt.Errorf("uncalled: no group %q (want %s)", k, strings.Join(names, ", "))
 		}
 	}
 	var repos []string
