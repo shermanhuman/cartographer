@@ -60,13 +60,19 @@ func TestElixirPluginContract(t *testing.T) {
 		"--source-roots", "lib,test", "--revision", "0123456789abcdef",
 		"--schema-facts", "plugins/extract-elixir/test/schema.json")
 
+	inBodies := 0 // calls outside function bodies carry an id too
+	for _, c := range d.Calls {
+		if c.To == "" {
+			inBodies++
+		}
+	}
 	if d.Producer.Name != "extract-elixir" || d.Producer.CallPrecision != Precise {
 		t.Errorf("producer = %+v", d.Producer)
 	}
 	if d.FactsVersion != 3 || len(d.Stats) != 1 || d.Stats[0].Language != "elixir" ||
-		d.Stats[0].CallSites != len(d.Calls) {
+		d.Stats[0].CallSites != inBodies {
 		t.Errorf("facts_version %d, stats %+v (want version 3, one elixir entry counting %d calls)",
-			d.FactsVersion, d.Stats, len(d.Calls))
+			d.FactsVersion, d.Stats, inBodies)
 	}
 	if d.Repo != "shop" || d.Revision != "0123456789abcdef" {
 		t.Errorf("repo/revision = %q/%q", d.Repo, d.Revision)
@@ -76,8 +82,8 @@ func TestElixirPluginContract(t *testing.T) {
 			len(d.Modules), len(d.Functions), len(d.Calls), len(d.TableRefs))
 	}
 	for i, c := range d.Calls {
-		if c.To != "" || c.Target == nil {
-			t.Errorf("calls[%d]: plugin must emit targets, not ids: %+v", i, c)
+		if c.Target == nil {
+			t.Errorf("calls[%d]: plugin must emit targets: %+v", i, c)
 		}
 	}
 	for i, f := range d.Functions {

@@ -4,6 +4,7 @@ Code.require_file("../heex.exs", __DIR__)
 Code.require_file("../source.exs", __DIR__)
 Code.require_file("../deps.exs", __DIR__)
 Code.require_file("../http.exs", __DIR__)
+Code.require_file("../callers.exs", __DIR__)
 Code.require_file("../facts.exs", __DIR__)
 ExUnit.start()
 
@@ -151,6 +152,10 @@ defmodule Cartographer.HEExTest do
     ''',
     "lib/shop_web/controllers/page_html/home.html.heex" => ~S'''
     <.button click="from_home">Hi</.button>
+    <%= cond do %>
+      <% ShopWeb.PageHTML.vip?(@user) -> %>VIP
+      <% true -> %>Hi
+    <% end %>
     ''',
     "lib/shop_web/live/founders.ex" => ~S'''
     defmodule ShopWeb.FoundersLive do
@@ -252,6 +257,10 @@ defmodule Cartographer.HEExTest do
              &(short(&1.from) == "ShopWeb.PageLive.render/1" and &1.target.name == "format" and
                  &1.kind == "local")
            )
+  end
+
+  test "a template branch's condition is a call", %{doc: doc} do
+    assert Enum.any?(doc.calls, &(&1.target.name == "vip?" and short(&1.from) == "ShopWeb.PageHTML.home/1"))
   end
 
   test "template files become functions of their module", %{doc: doc} do
