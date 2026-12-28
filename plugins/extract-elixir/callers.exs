@@ -28,6 +28,9 @@ defmodule Cartographer.ElixirCallers do
     "Phoenix.Template" => [],
     "Phoenix.VerifiedRoutes" => []
   }
+  # What a library calls unless it is told otherwise, by the module's `use`:
+  # cast_assoc and cast_embed call the related schema's changeset.
+  @by_default %{"Ecto.Schema" => ~w(changeset/2)}
   # What a framework calls on a module it is handed: a supervisor's child, a
   # plug, an on_mount hook, a view (`render_errors` in config).
   @handed ~w(child_spec start_link on_mount init call render)
@@ -76,7 +79,7 @@ defmodule Cartographer.ElixirCallers do
     handed = for r <- parsed.routed, into: values, do: r.module
 
     uncalled = Enum.filter(functions, &(&1.kind in @public and not MapSet.member?(live, &1.id) and not test?.(&1.file)))
-    named = possible(parsed, Enum.filter(uncalled, &MapSet.member?(handed, module(&1))), test?)
+    named = possible(parsed, uncalled, handed, exact, test?)
     placed = MapSet.new(named, & &1.to)
     by_library = by_library(Enum.reject(uncalled, &MapSet.member?(placed, &1.id)), behaviours)
     calls = located(known ++ named ++ by_library, functions, given.root)
@@ -156,35 +159,51 @@ defmodule Cartographer.ElixirCallers do
 
   # --- possible calls ----------------------------------------------------------
 
-  # A function nothing calls whose module is handed around, and whose name
-  # is written as an atom or called on a value (`mod.words()`): that place
-  # may call it. Code that isn't a test comes first.
-  defp possible(parsed, uncalled, test?) do
+  # A place that may call a function nothing calls. Code that isn't a test
+  # comes first. Any module's function may be called with its name and arity
+  # on a module the code doesn't name (`mod.words()`, `apply(mod, :words, [])`,
+  # or by a quote that doesn't define it). A name only written as an atom
+  # counts in a module that is handed around, or that writes it itself outside
+  # its functions (`has_many :items, Item, defaults: :fill`).
+  defp possible(parsed, uncalled, handed, exact, test?) do
     wanted = MapSet.new(uncalled, & &1.name)
+    names = for n <- parsed.names, MapSet.member?(wanted, n.name), do: n
+    tests_last = &Enum.sort_by(&1, fn {_, file, line} -> {test?.(file), file, line} end)
 
     named =
-      for(n <- parsed.names, MapSet.member?(wanted, n.name), do: {n.from, n.file, n.name})
-      |> Enum.uniq()
-      |> Enum.sort_by(fn {_, file, _} -> test?.(file) end)
-      |> Enum.group_by(&elem(&1, 2))
+      Enum.group_by(names, & &1.name, &{&1.from, &1.file, &1.name})
+      |> Map.new(fn {name, places} -> {name, places |> Enum.uniq() |> tests_last.()} end)
 
-    dynamic =
-      for c <- parsed.calls ++ parsed.outside, c.kind == "dynamic", MapSet.member?(wanted, c.name), into: %{} do
-        {{c.name, c.arity}, {c.from, c.file, c.line}}
-      end
+    unnamed? = fn c ->
+      c.kind == "dynamic" or
+        (Map.get(c, :quoted, false) and c.module in [nil, c.caller_module] and exact.(c.caller_module, c.name, c.arity) == nil)
+    end
 
-    for f <- uncalled,
+    on_value =
+      (for(c <- parsed.calls ++ parsed.outside, MapSet.member?(wanted, c.name), unnamed?.(c), do: {{c.name, c.arity}, {c.from, c.file, c.line}}) ++
+         for(%{applied: arity} = n <- names, do: {{n.name, arity}, {n.from, n.file, n.name}}))
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Map.new(fn {call, places} -> {call, places |> tests_last.() |> hd()} end)
+
+    place = fn f ->
+      handed? = MapSet.member?(handed, module(f))
+      called = Enum.find_value(f.min_arity..f.arity, &on_value[{f.name, &1}])
+
+      if called && (handed? or not test?.(elem(called, 1))),
+        do: called,
         # A function that writes its own name doesn't call itself by that.
-        others = Enum.reject(Map.get(named, f.name, []), &(elem(&1, 0) == f.id)),
-        {from, file, line} <- [Enum.find_value(f.min_arity..f.arity, &dynamic[{f.name, &1}]) || List.first(others)],
-        do: call(from, f, "possible", "candidate", file, line)
+        else: Enum.find(Map.get(named, f.name, []), fn {from, _, _} -> from != f.id and (handed? or from == top(f)) end)
+    end
+
+    for f <- uncalled, {from, file, line} <- [place.(f)], do: call(from, f, "possible", "candidate", file, line)
   end
 
   # A library this reader doesn't know may call any function of a module that
   # uses it: the place is the `use`.
   defp by_library(uncalled, behaviours) do
     for f <- uncalled,
-        %{file: file, line: line} <- [Enum.find(Map.get(behaviours, module(f), []), &(&1.callbacks == nil))],
+        by? = &(&1.callbacks == nil or expected?(Map.get(@by_default, &1.use, []), f)),
+        %{file: file, line: line} <- [Enum.find(Map.get(behaviours, module(f), []), by?)],
         do: call(top(f), f, "possible", "candidate", file, line)
   end
 

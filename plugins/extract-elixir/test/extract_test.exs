@@ -1813,7 +1813,7 @@ defmodule Cartographer.ElixirExtractTest do
         end
         """,
         "board/test/app_test.exs" =>
-          "defmodule AppTest do\n  use ExUnit.Case\n  test \"goes\", do: assert(App.Tested.go() == 1)\n  def stop, do: App.Tested.stop()\n  def note, do: [:noted, :note, :stop, __MODULE__]\nend\n",
+          "defmodule AppTest do\n  use ExUnit.Case\n  test \"goes\", do: assert(App.Tested.go() == 1)\n  def stop, do: App.Tested.stop()\n  def note, do: [:noted, :note, :stop, __MODULE__]\n  def any(mod), do: mod.unused()\nend\n",
         "board/config/config.exs" => "import Config\nconfig :app, hook: &App.Hook.attach/1\n",
         "board/scripts/backfill.exs" => "App.Backfill.run()\n",
         "board/priv/repo/seeds.exs" => "App.Backfill.seed()\n",
@@ -1853,7 +1853,7 @@ defmodule Cartographer.ElixirExtractTest do
       assert callers(doc, "App.Backfill.run/0") == [{"remote", "board/scripts/backfill.exs.(top)/0"}]
       assert callers(doc, "App.Backfill.all/0") == [{"remote", "scripts/all.exs.(top)/0"}]
       assert callers(doc, "App.Backfill.seed/0") == [{"remote", "board/priv/repo/seeds.exs.(top)/0"}]
-      # A type isn't a call.
+      # A type isn't a call, nor is a test's call on a value.
       assert callers(doc, "App.Limits.unused/0") == []
       assert callers(doc, "App.typed/1") == []
 
@@ -2108,7 +2108,7 @@ defmodule Cartographer.ElixirExtractTest do
       assert [%{to: "fixture:Shop.User.email/1", file: "lib/page_html/home.html.heex", line: 2}] = for(c <- doc.calls, c.kind == "possible", do: c)
     end
 
-    test "a name written down may be called only in a module that is handed around" do
+    test "a name called on a value, or written down for a module handed around, may be called" do
       module = fn name, functions ->
         "defmodule #{name} do\n" <> Enum.map_join(functions, &"  def #{&1}, do: 1\n") <> "end\n"
       end
@@ -2136,13 +2136,15 @@ defmodule Cartographer.ElixirExtractTest do
 
       possible = for c <- doc.calls, c.kind == "possible", do: {String.replace_prefix(c.to, "fixture:", ""), c.line, c.precision}
 
-      # Not App.Kept.words/0 (never handed around), not spare/0 (only a
-      # variable has its name), not used/0 (it has a caller).
+      # App.Kept is never handed around, but `apply(mod, :words, [])` may name
+      # any module. Not spare/0 (only a variable has its name), not used/0 (it
+      # has a caller).
       assert Enum.sort(possible) == [
                {"App.Handed.count/1", 23, "candidate"},
                {"App.Handed.listed/0", 14, "candidate"},
                {"App.Handed.wide/2", 23, "candidate"},
-               {"App.Handed.words/0", 23, "candidate"}
+               {"App.Handed.words/0", 23, "candidate"},
+               {"App.Kept.words/0", 23, "candidate"}
              ]
     end
 
@@ -2198,12 +2200,48 @@ defmodule Cartographer.ElixirExtractTest do
           def spare(conn), do: conn
         end
         defmodule App.Item do
-          use Ecto.Schema
+          use App.Schema
           use App.Helper
           use Bitwise
           def spare(i), do: i
+          def changeset(i, _), do: i
+          def changeset(i), do: i
+          has_many :lines, App.Line, defaults: :fill
+          def fill(l, _), do: l
+        end
+        defmodule App.Schema do
+          defmacro __using__(_) do
+            quote do
+              use Ecto.Schema
+              def saved, do: {__MODULE__.stamp(), local(1), known(1)}
+            end
+          end
+          def known(x), do: x
+        end
+        defmodule App.Order do
+          use App.Schema
+          def stamp, do: 1
+          def local(x), do: x
+          def known(x), do: x
+        end
+        defmodule App.Jobs.Sync do
+          def run(x), do: x
+          def run, do: 1
+          def sync(x), do: x
+          def label, do: 1
+          def other(x), do: x
+        end
+        defmodule App.Pick do
+          def go(name) do
+            mod = Module.concat(App.Jobs, name)
+            {mod.run(1), apply(mod, :sync, [1]), [:other]}
+          end
         end
         """)
+
+      possible = for c <- doc.calls, c.kind == "possible", do: String.replace_prefix(c.to, "fixture:App.", "")
+      assert Enum.sort(possible -- ~w(Scrubber.scrub_attribute/2 Cents.cast/1)) ==
+               ~w(Item.changeset/2 Item.fill/2 Jobs.Sync.run/1 Jobs.Sync.sync/1 Order.local/1 Order.stamp/0)
 
       assert callers(doc, "App.Scrubber.scrub_attribute/2") == [{"possible", "App.Scrubber.(top)/0"}]
       assert %{line: 2} = Enum.find(doc.calls, &(&1.kind == "possible" and &1.to =~ "scrub_attribute"))

@@ -1696,7 +1696,7 @@ defmodule Cartographer.ElixirSource do
        when ident?(fun) and is_list(args) do
     if literal_module?(mod),
       do: call(acc, env, name(mod, env), fun, length(args), meta, "apply"),
-      else: call(acc, env, nil, :apply, 3, meta, "dynamic")
+      else: call(%{acc | names: [%{name: str(fun), from: from(env), file: env.file, applied: length(args)} | acc.names]}, env, nil, :apply, 3, meta, "dynamic")
   end
 
   defp apply_call(acc, env, args, meta),
