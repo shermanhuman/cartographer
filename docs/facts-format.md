@@ -199,7 +199,7 @@ and `target`, and none is counted in `stats`.
 |---|---|---|
 | `callback` | by a framework: a behaviour's callback, a protocol's function, a function marked `@impl`, `start_link` or `child_spec` of a module given to a supervisor. From its module's `(top)/0` | `precise` |
 | `route` | by the router: `live`, `forward`, `resources` | `precise` |
-| `quoted` | by code a macro of the project writes where it is used. From the macro | `heuristic` |
+| `quoted` | by code a macro of the project writes where it is used, from the macro; or by a definition whose module isn't known, such as `defimpl P, for: mod` in a loop, from the code around it | `heuristic` |
 | `mfa` | by its module and name side by side: `{Mod, :fun, args}`, `apply(Mod, :fun, args)`, `use Mod, :fun` | `heuristic` |
 | `entry` | from outside the code, because `entrypoints` in the settings names it. From its module's `(top)/0` | `precise` |
 | `possible` | perhaps, and no code but tests calls it: its module is passed as a value, and its name is written as an atom or called on a value; or its module uses a library the extractor doesn't know (the line is the `use`) | `candidate` |

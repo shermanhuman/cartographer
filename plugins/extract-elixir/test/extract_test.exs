@@ -1756,7 +1756,13 @@ defmodule Cartographer.ElixirExtractTest do
           defmacro watch(name) do
             quote do
               App.Log.write(unquote(App.Names.clean(name)))
+              def shown(x \\\\ App.Quoted.default(), unquote(App.Quoted.arg())), do: ~H"<App.Quoted.part x={x} />"
+              &unquote(App.Quoted.mod()).go/1
+              &(unquote(App.Quoted.fun()) / 1)
             end
+          end
+          for {name, n} <- [a: 1] do
+            def unquote(name)(x \\\\ App.Made.default()) when x in unquote(App.Made.list()), do: App.Made.body(unquote(n), x)
           end
           def limit, do: {@limit, @pad}
           def plan, do: {App.Tested, [:go, :stop]}
@@ -1768,6 +1774,29 @@ defmodule Cartographer.ElixirExtractTest do
           def shown, do: 1
           def pad(n \\\\ 1), do: n
           def unused, do: 2
+        end
+        defmodule App.Docs do
+          @moduledoc App.Quoted.text()
+          for mod <- [A, B] do
+            defimpl Inspect, for: mod do
+              def inspect(x, _), do: App.Quoted.shown(x)
+            end
+          end
+        end
+        defmodule App.Quoted do
+          def default, do: 1
+          def arg, do: 1
+          def part(a), do: a
+          def mod, do: 1
+          def fun, do: 1
+          def text, do: ""
+          def shown(x), do: x
+        end
+        def outside(x), do: App.Quoted.shown(x)
+        defmodule App.Made do
+          def default, do: 1
+          def list, do: [1]
+          def body(n, x), do: {n, x}
         end
         defmodule App.Log, do: def write(x), do: x
         defmodule App.Names, do: def clean(x), do: x
@@ -1798,8 +1827,13 @@ defmodule Cartographer.ElixirExtractTest do
       assert callers(doc, "App.Limits.umbrella/0") == [{"remote", "config/config.exs.(top)/0"}]
       assert callers(doc, "App.Limits.shown/0") == [{"remote", "App.(top)/0"}]
       assert callers(doc, "App.Limits.pad/1") == [{"remote", "App.(top)/0"}]
+      for id <- ~w(default/0 list/0 body/2), do: assert(callers(doc, "App.Made." <> id) == [{"remote", "App.(top)/0"}], id)
       assert callers(doc, "App.Log.write/1") == [{"quoted", "App.watch/1"}]
-      assert [%{precision: "heuristic"}] = for(c <- doc.calls, c.kind == "quoted", do: c)
+      assert [%{precision: "heuristic"}] = for(c <- doc.calls, c.kind == "quoted", c.to =~ "Log", do: c)
+      for id <- ~w(default/0 part/1), do: assert(callers(doc, "App.Quoted." <> id) == [{"quoted", "App.watch/1"}], id)
+      for f <- ~w(arg mod fun), do: assert([%{kind: "remote"}] = from(doc, "App.watch/1", f), f)
+      assert callers(doc, "App.Quoted.text/0") == [{"remote", "App.Docs.(top)/0"}]
+      assert callers(doc, "App.Quoted.shown/1") == [{"quoted", "App.Docs.(top)/0"}, {"quoted", "board/lib/app.ex.(top)/0"}]
       assert [%{kind: "remote"}] = from(doc, "App.watch/1", "clean")
       # A test's call doesn't rule out a possible one; a name only a test writes counts too.
       assert callers(doc, "App.Tested.go/0") == [{"possible", "App.plan/0"}, {"remote", "board/test/app_test.exs.(top)/0"}]
@@ -1913,6 +1947,7 @@ defmodule Cartographer.ElixirExtractTest do
         defmodule App.Money do
           defstruct [:n]
           defimpl String.Chars do
+            @impl true
             def to_string(m), do: m.n
             def again(m), do: m.n
           end
@@ -1953,7 +1988,13 @@ defmodule Cartographer.ElixirExtractTest do
           end
           scope "/", ShopWeb do
             live "/cart", CartLive
-            resources "/items", ItemController
+            resources "/items", ItemController do
+              resources "/parts", PartController, only: [:index], alias: Part do
+                get "/spec", SpecController, :show
+              end
+            end
+            match :*, "/any", AnyController, :all
+            get @path, AnyController, :one
             forward "/api", Api
           end
           def locale(conn, _), do: conn
@@ -1971,6 +2012,12 @@ defmodule Cartographer.ElixirExtractTest do
         defmodule ShopWeb.Api do
           def init(o), do: o
           def call(conn, _), do: conn
+        end
+        defmodule ShopWeb.PartController, do: def index(conn, _), do: conn
+        defmodule ShopWeb.Part.SpecController, do: def show(conn, _), do: conn
+        defmodule ShopWeb.AnyController do
+          def all(conn, _), do: conn
+          def one(conn, _), do: conn
         end
         defmodule ShopWeb.ItemJSON do
           def list(a), do: a
@@ -2011,7 +2058,8 @@ defmodule Cartographer.ElixirExtractTest do
       assert callers(doc, "ShopWeb.CartLive.mount/3") == [{"route", "ShopWeb.Router.(top)/0"}]
       assert callers(doc, "ShopWeb.ItemController.index/2") == [{"route", "ShopWeb.Router.(top)/0"}]
       for id <- ~w(CartLive.handle_params/3 CartLive.render/1 Api.init/1 Api.call/2 ItemController.show/2 ItemController.new/2
-                   ItemController.create/2 ItemController.edit/2 ItemController.update/2 ItemController.delete/2),
+                   ItemController.create/2 ItemController.edit/2 ItemController.update/2 ItemController.delete/2
+                   PartController.index/2 Part.SpecController.show/2 AnyController.all/2 AnyController.one/2),
           do: assert(callers(doc, "ShopWeb." <> id) == [{"route", "ShopWeb.Router.(top)/0"}], id)
 
       assert callers(doc, "ShopWeb.ItemController.guard/2") == [{"local", "ShopWeb.ItemController.(top)/0"}]
@@ -2036,6 +2084,28 @@ defmodule Cartographer.ElixirExtractTest do
 
       # The tuple lists an argument, so it can't mean tick/0 for certain.
       assert callers(doc, "Shop.Jobs.tick/0") == [{"possible", "Shop.Jobs.go/1"}]
+    end
+
+    test "a name written in a template may be called" do
+      doc =
+        project(
+          %{
+            "lib/shop.ex" => """
+            defmodule Shop.User do
+              def email(u), do: u
+              def spare(u), do: u
+            end
+            defmodule Shop.Load, do: def go(repo), do: repo.get(Shop.User)
+            defmodule ShopWeb.PageHTML do
+              embed_templates "page_html/*"
+            end
+            """,
+            "lib/page_html/home.html.heex" => "<p>\n<%= @form[:email] %></p>\n"
+          },
+          []
+        )
+
+      assert [%{to: "fixture:Shop.User.email/1", file: "lib/page_html/home.html.heex", line: 2}] = for(c <- doc.calls, c.kind == "possible", do: c)
     end
 
     test "a name written down may be called only in a module that is handed around" do
