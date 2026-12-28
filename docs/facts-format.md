@@ -198,7 +198,7 @@ and `target`, and none is counted in `stats`.
 | `calls[].kind` | A function is called | `precision` |
 |---|---|---|
 | `callback` | by a framework: a behaviour's callback, a protocol's function, a function marked `@impl`, `start_link` or `child_spec` of a module given to a supervisor. From its module's `(top)/0` | `precise` |
-| `route` | by the router: `live`, `forward`, `resources` | `precise` |
+| `route` | by the router: `live`, `forward`, `resources`, and a verb whose path isn't plain text or stands inside `resources` | `precise` |
 | `quoted` | by code a macro of the project writes where it is used, from the macro; or by a definition whose module isn't known, such as `defimpl P, for: mod` in a loop, from the code around it | `heuristic` |
 | `mfa` | by its module and name side by side: `{Mod, :fun, args}`, `apply(Mod, :fun, args)`, `use Mod, :fun` | `heuristic` |
 | `entry` | from outside the code, because `entrypoints` in the settings names it. From its module's `(top)/0` | `precise` |
