@@ -1727,7 +1727,7 @@ defmodule Cartographer.ElixirExtractTest do
       for c <- doc.calls, c[:to] == "fixture:" <> function, do: {c.kind, String.replace_prefix(c.from, "fixture:", "")}
     end
 
-    defp project(files, opts \\ []), do: build([repo: "fixture", root: tmp_root(files)] ++ opts)
+    defp project(files, opts), do: build([repo: "fixture", root: tmp_root(files)] ++ opts)
 
     test "module-level code, quotes, tests, configuration and scripts call functions" do
       files = %{
@@ -1862,6 +1862,14 @@ defmodule Cartographer.ElixirExtractTest do
           def spare(x), do: x
           def go(pid), do: {:timer.send_after(1, pid, {Shop.Jobs, :tick, [1]}), Task.async(__MODULE__, :later, [pid])}
         end
+        defmodule Shop.Kit do
+          def view, do: quote(do: import(Shop.Jobs))
+          def html, do: 1
+          defmacro __using__(which), do: apply(__MODULE__, which, [])
+        end
+        defmodule Shop.Page do
+          use Shop.Kit, :view
+        end
         """)
 
       assert callers(doc, "ShopWeb.CartLive.mount/3") == [{"route", "ShopWeb.Router.(top)/0"}]
@@ -1869,6 +1877,9 @@ defmodule Cartographer.ElixirExtractTest do
       assert callers(doc, "ShopWeb.Router.locale/2") == [{"local", "ShopWeb.Router.(top)/0"}]
       assert {"mfa", "Shop.Jobs.go/1"} in callers(doc, "Shop.Jobs.tick/2")
       assert {"mfa", "Shop.Jobs.go/1"} in callers(doc, "Shop.Jobs.later/1")
+
+      assert callers(doc, "Shop.Kit.view/0") == [{"mfa", "Shop.Page.(top)/0"}]
+      assert callers(doc, "Shop.Kit.html/0") == []
 
       for id <- ~w(ShopWeb.CartLive.total/1 ShopWeb.ItemController.other/2 Shop.Jobs.spare/1),
           do: assert(callers(doc, id) == [], id)

@@ -431,7 +431,8 @@ defmodule Cartographer.ElixirSource do
         _ -> nil
       end
 
-    {_, acc} = walk(rest, env, acc)
+    # `use App, :controller` runs App.controller/0.
+    {_, acc} = walk(rest, env, mfas(acc, env, [mod | rest]))
     expand_use(name(mod, env), kind, env, acc, 0, option_aliases(rest, env))
   end
 
